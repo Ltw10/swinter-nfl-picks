@@ -1,0 +1,474 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { suggestLeg, scorerFromPlay, type ParsedGame } from './espn'
+import { fanduelParlayUrl } from './fanduel'
+import { importSpreadsheet } from './importSpreadsheet'
+import { formatUsd, stakeCents } from './money'
+import { isOddsAllowed, parlayDecimal } from './odds'
+import { reduce, potExcludingWeek } from './reduce'
+import { mondayShouldOpen } from './rules'
+import { gradedRecord, officialMisses, payoutPerPlayerCents, playerNetCents } from './standings'
+import { DEFAULT_SETTINGS } from './importSpreadsheet'
+import type { Pick, Player, PoolState, Week } from './types'
+
+const csv = readFileSync(new URL('../../Swinter Picks Pool 2026 - Sheet1.csv', import.meta.url), 'utf8')
+
+describe('spreadsheet import', () => {
+  const state = importSpreadsheet(csv)
+
+  it('loads the eight players and makes Luke the commissioner', () => {
+    expect(state.players.map((player) => player.name)).toEqual([
+      'Jordan M.',
+      'Jacob M',
+      'Blake R.',
+      'Luke W.',
+      'Gio C.',
+      'JD S.',
+      'Allen J.',
+      'Jacob S.',
+    ])
+    expect(state.players.find((player) => player.isCommissioner)?.name).toBe('Luke W.')
+    expect(state.players.find((player) => player.name === 'Allen J.')?.sheetOfficial).toBe('12 - 3')
+    expect(state.players.find((player) => player.name === 'Allen J.')?.sheetSpecials).toBe('1 - 1')
+  })
+
+  it('keeps the sheet pot and opens week 15', () => {
+    expect(state.ledger.reduce((sum, entry) => sum + entry.amountCents, 0)).toBe(9343)
+    const week15 = state.weeks.find((week) => week.label === 'Week 15')
+    expect(week15?.status).toBe('open')
+    expect(week15?.ledgerMode).toBe('app')
+    expect(state.weeks.find((week) => week.label === 'Week 16')?.status).toBe('scheduled')
+    expect(formatUsd(stakeCents(9343, state.settings.weeklyStakeBps))).toBe('$14.01')
+  })
+
+  it('imports pick text without treating the record table as picks', () => {
+    const opening = state.weeks.find((week) => week.label === 'Opening Day')
+    const jordan = state.players.find((player) => player.name === 'Jordan M.')
+    const pick = state.picks.find((item) => item.weekId === opening?.id && item.playerId === jordan?.id)
+    expect(pick?.description).toBe('K. Williams ATD')
+    expect(state.picks.some((item) => item.description === '12 - 3')).toBe(false)
+    expect(state.players.some((player) => player.name === 'Mar')).toBe(false)
+  })
+
+  it('splits the pot and nets the buy-in plus five dollars per official miss', () => {
+    const payout = payoutPerPlayerCents(9343, state.players.length)
+    expect(payout).toBe(1168)
+    const allen = state.players.find((player) => player.name === 'Allen J.')
+    const luke = state.players.find((player) => player.name === 'Luke W.')
+    expect(allen && officialMisses(state.picks, state.weeks, allen)).toBe(3)
+    expect(luke && officialMisses(state.picks, state.weeks, luke)).toBe(9)
+    expect(playerNetCents(1168, 1000, 500, 3)).toBe(-1332)
+    expect(playerNetCents(1168, 1000, 500, 9)).toBe(-4332)
+  })
+
+  it('treats Monday columns as specials and Thanksgiving as an official week', () => {
+    const week2 = state.weeks.find((week) => week.label === 'Week 2')
+    const monday = state.weeks.find((week) => week.label === 'Week 2: MNF Special')
+    expect(monday?.type).toBe('special')
+    expect(monday?.parentWeekId).toBe(week2?.id)
+    expect(state.weeks.find((week) => week.label.includes('Thank'))?.type).toBe('official')
+  })
+})
+
+function player(id: string, commissioner = false): Player {
+  return {
+    id,
+    name: id.toUpperCase(),
+    email: '',
+    isCommissioner: commissioner,
+    active: true,
+    sheetOfficial: null,
+    sheetSpecials: null,
+  }
+}
+
+function week(overrides: Partial<Week> = {}): Week {
+  return {
+    id: 'w1',
+    label: 'Week 1',
+    type: 'official',
+    status: 'locked',
+    ledgerMode: 'app',
+    sortOrder: 1,
+    locksAt: null,
+    parentWeekId: null,
+    eligiblePlayerIds: null,
+    mondayRule: false,
+    espnWeek: 1,
+    settledStakeCents: null,
+    settledMissFeeCents: null,
+    settledTicketStatus: null,
+    settledPayoutCents: null,
+    settledOdds: null,
+    ...overrides,
+  }
+}
+
+function pool(): PoolState {
+  return {
+    settings: { ...DEFAULT_SETTINGS },
+    players: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => player(id, id === 'a')),
+    weeks: [week()],
+    picks: [],
+    ledger: [
+      {
+        id: 'open',
+        weekId: null,
+        type: 'import',
+        amountCents: 8000,
+        playerId: null,
+        note: 'open',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        createdBy: null,
+        generated: false,
+      },
+    ],
+    snapshots: [],
+  }
+}
+
+function grade(playerId: string, result: 'hit' | 'miss') {
+  return { playerId, result, note: null }
+}
+
+describe('pool rules', () => {
+  it('accepts -300 and longer, and rejects heavier favorites', () => {
+    expect(isOddsAllowed(-300, -300)).toBe(true)
+    expect(isOddsAllowed(-150, -300)).toBe(true)
+    expect(isOddsAllowed(100, -300)).toBe(true)
+    expect(isOddsAllowed(-400, -300)).toBe(false)
+  })
+
+  it('opens Monday only for a small group of Sunday hits', () => {
+    expect(mondayShouldOpen(4, 8, 5000)).toBe(true)
+    expect(mondayShouldOpen(5, 8, 5000)).toBe(false)
+    expect(mondayShouldOpen(0, 8, 5000)).toBe(false)
+  })
+
+  it('loses the stake and adds miss fees', () => {
+    const hits = ['a', 'b', 'c', 'd', 'e']
+    const next = reduce(pool(), {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-21T00:00:00.000Z',
+      weekId: 'w1',
+      grades: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => grade(id, hits.includes(id) ? 'hit' : 'miss')),
+      stakeCents: 1200,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: 800,
+      postMoney: true,
+    })
+    expect(potExcludingWeek(next, 'missing')).toBe(8000 - 1200 + 1500)
+    expect(next.weeks.some((item) => item.mondayRule)).toBe(false)
+    expect(gradedRecord(next.picks, next.weeks, 'f', 'official')).toEqual({ wins: 0, losses: 1 })
+  })
+
+  it('opens Monday for the players who hit when half or fewer hit', () => {
+    const hits = ['a', 'b', 'c', 'd']
+    const next = reduce(pool(), {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-21T00:00:00.000Z',
+      weekId: 'w1',
+      grades: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => grade(id, hits.includes(id) ? 'hit' : 'miss')),
+      stakeCents: 1200,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: null,
+      postMoney: true,
+    })
+    const monday = next.weeks.find((item) => item.mondayRule)
+    expect(monday?.eligiblePlayerIds).toEqual(hits)
+    expect(monday?.status).toBe('open')
+    const blocked = reduce(next, {
+      type: 'save-pick',
+      actorId: 'e',
+      at: '2026-12-21T01:00:00.000Z',
+      pick: {
+        weekId: monday!.id,
+        playerId: 'e',
+        description: 'Chase anytime',
+        americanOdds: 120,
+        statKey: 'anytime_td',
+        subjectName: 'JaMarr Chase',
+        team: null,
+        espnAthleteId: null,
+        line: null,
+        side: 'yes',
+        fanduelMarketId: null,
+        fanduelSelectionId: null,
+      },
+    })
+    expect(blocked.picks.some((pick) => pick.weekId === monday?.id)).toBe(false)
+    const allowed = reduce(next, {
+      type: 'save-pick',
+      actorId: 'a',
+      at: '2026-12-21T01:00:00.000Z',
+      pick: {
+        weekId: monday!.id,
+        playerId: 'a',
+        description: 'Chase anytime',
+        americanOdds: 120,
+        statKey: 'anytime_td',
+        subjectName: 'JaMarr Chase',
+        team: null,
+        espnAthleteId: null,
+        line: null,
+        side: 'yes',
+        fanduelMarketId: 'm',
+        fanduelSelectionId: 's',
+      },
+    })
+    expect(allowed.picks.some((pick) => pick.weekId === monday?.id && pick.playerId === 'a')).toBe(true)
+  })
+
+  it('does not charge miss fees on a special, and a settings change leaves a settled week alone', () => {
+    let state = pool()
+    state = reduce(state, {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-21T00:00:00.000Z',
+      weekId: 'w1',
+      grades: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => grade(id, ['a', 'b', 'c', 'd'].includes(id) ? 'hit' : 'miss')),
+      stakeCents: 1200,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: null,
+      postMoney: true,
+    })
+    const monday = state.weeks.find((item) => item.mondayRule)!
+    state = reduce(state, {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-22T00:00:00.000Z',
+      weekId: monday.id,
+      grades: [{ playerId: 'a', result: 'miss', note: null }],
+      stakeCents: 249,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: null,
+      postMoney: true,
+    })
+    expect(state.ledger.some((entry) => entry.weekId === monday.id && entry.type === 'miss_fee')).toBe(false)
+    const before = state.ledger.reduce((sum, entry) => sum + entry.amountCents, 0)
+    state = reduce(state, {
+      type: 'save-settings',
+      actorId: 'a',
+      settings: { ...state.settings, missFeeCents: 900, weeklyStakeBps: 2000 },
+    })
+    expect(state.ledger.reduce((sum, entry) => sum + entry.amountCents, 0)).toBe(before)
+    expect(state.weeks.find((item) => item.id === 'w1')?.settledMissFeeCents).toBe(500)
+  })
+
+  it('lets a commissioner correct a grade and rewrite the pot and Monday list', () => {
+    let state = pool()
+    const grades = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => grade(id, ['a', 'b', 'c', 'd'].includes(id) ? 'hit' : 'miss'))
+    state = reduce(state, {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-21T00:00:00.000Z',
+      weekId: 'w1',
+      grades,
+      stakeCents: 1200,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: null,
+      postMoney: true,
+    })
+    state = reduce(state, {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-21T02:00:00.000Z',
+      weekId: 'w1',
+      grades: grades.map((item) => (item.playerId === 'd' ? grade('d', 'miss') : item)),
+      stakeCents: 1200,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: null,
+      postMoney: true,
+    })
+    expect(state.ledger.filter((entry) => entry.type === 'miss_fee')).toHaveLength(5)
+    expect(state.weeks.find((item) => item.mondayRule)?.eligiblePlayerIds).toEqual(['a', 'b', 'c'])
+  })
+
+  it('blocks a player from a heavy favorite and from editing after lock', () => {
+    const open = pool()
+    open.weeks[0].status = 'open'
+    const rejected = reduce(open, {
+      type: 'save-pick',
+      actorId: 'b',
+      at: '2026-12-18T00:00:00.000Z',
+      pick: {
+        weekId: 'w1',
+        playerId: 'b',
+        description: 'Mahomes over 0.5 yards',
+        americanOdds: -400,
+        statKey: 'passing_yards',
+        subjectName: 'Patrick Mahomes',
+        team: null,
+        espnAthleteId: null,
+        line: 0.5,
+        side: 'over',
+        fanduelMarketId: null,
+        fanduelSelectionId: null,
+      },
+    })
+    expect(rejected.picks).toHaveLength(0)
+    const locked = pool()
+    const late = reduce(locked, {
+      type: 'save-pick',
+      actorId: 'b',
+      at: '2026-12-18T00:00:00.000Z',
+      pick: {
+        weekId: 'w1',
+        playerId: 'b',
+        description: 'Lamb 70+ receiving',
+        americanOdds: -150,
+        statKey: null,
+        subjectName: null,
+        team: null,
+        espnAthleteId: null,
+        line: null,
+        side: null,
+        fanduelMarketId: null,
+        fanduelSelectionId: null,
+      },
+    })
+    expect(late.picks).toHaveLength(0)
+    const fixed = reduce(locked, {
+      type: 'save-pick',
+      actorId: 'a',
+      at: '2026-12-18T00:00:00.000Z',
+      pick: {
+        weekId: 'w1',
+        playerId: 'b',
+        description: 'Lamb 70+ receiving',
+        americanOdds: -400,
+        statKey: null,
+        subjectName: null,
+        team: null,
+        espnAthleteId: null,
+        line: null,
+        side: null,
+        fanduelMarketId: null,
+        fanduelSelectionId: null,
+      },
+    })
+    expect(fixed.picks).toHaveLength(1)
+  })
+
+  it('sets the pot with a note', () => {
+    const next = reduce(pool(), {
+      type: 'set-pot',
+      actorId: 'a',
+      at: '2026-12-18T00:00:00.000Z',
+      amountCents: 10000,
+      note: 'Correct the buy-in',
+    })
+    expect(next.ledger.at(-1)?.amountCents).toBe(2000)
+    expect(next.ledger.at(-1)?.note).toBe('Correct the buy-in')
+  })
+})
+
+describe('FanDuel and ESPN', () => {
+  it('builds an indexed FanDuel parlay link for the selected state', () => {
+    expect(
+      fanduelParlayUrl('ky', [
+        { marketId: '42.1', selectionId: '10' },
+        { marketId: '42.2', selectionId: '20' },
+      ]),
+    ).toBe(
+      'https://ky.sportsbook.fanduel.com/addToBetslip?marketId[0]=42.1&selectionId[0]=10&marketId[1]=42.2&selectionId[1]=20',
+    )
+  })
+
+  it('reads a scoring play and a receiving line', () => {
+    expect(scorerFromPlay('Dak Prescott 12 Yd pass to CeeDee Lamb (Brandon Aubrey Kick)')).toBe('CeeDee Lamb')
+    const games: ParsedGame[] = [
+      {
+        id: '1',
+        name: 'DAL @ PHI',
+        completed: true,
+        touchdownScorers: ['Javonte Williams'],
+        players: [
+          {
+            id: '4241389',
+            name: 'CeeDee Lamb',
+            played: true,
+            receivingYards: 110,
+            receptions: 7,
+            rushingYards: null,
+            passingYards: null,
+            passingTouchdowns: null,
+          },
+        ],
+      },
+    ]
+    const leg = {
+      id: 'p',
+      weekId: 'w',
+      playerId: 'a',
+      description: 'Lamb 70+ receiving',
+      americanOdds: -120,
+      statKey: 'receiving_yards' as const,
+      subjectName: 'CeeDee',
+      team: 'DAL',
+      espnAthleteId: null,
+      line: 70,
+      side: 'at_least' as const,
+      fanduelMarketId: null,
+      fanduelSelectionId: null,
+      result: 'pending' as const,
+      resultNote: null,
+      updatedAt: '',
+      updatedBy: '',
+    } satisfies Pick
+    expect(suggestLeg(leg, games)?.result).toBe('void')
+    expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb' }, games)?.result).toBe('hit')
+    expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb', line: 150 }, games)?.result).toBe('miss')
+    expect(suggestLeg({ ...leg, espnAthleteId: '4241389' }, games)?.result).toBe('hit')
+    expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb', espnAthleteId: 'someone-else' }, games)?.result).toBe('void')
+    expect(suggestLeg({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'Javonte' }, games)?.result).toBe('void')
+    expect(
+      suggestLeg({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'Javonte Williams' }, games)?.result,
+    ).toBe('hit')
+  })
+
+  it('prices a two-leg parlay', () => {
+    expect(parlayDecimal([-110, -110])).toBeCloseTo(americanToDecimalProduct(), 5)
+  })
+})
+
+it('adds a miss graded on an app week and ignores specials and sheet weeks already in the record', () => {
+  const person = player('a')
+  person.sheetOfficial = '12 - 3'
+  const sheetWeek = week({ id: 'sheet', ledgerMode: 'sheet', type: 'official' })
+  const appWeek = week({ id: 'app', ledgerMode: 'app', type: 'official' })
+  const special = week({ id: 'mon', ledgerMode: 'app', type: 'special' })
+  const picks = [sheetWeek, appWeek, special].map((item) => ({
+    id: item.id,
+    weekId: item.id,
+    playerId: 'a',
+    description: 'leg',
+    americanOdds: null,
+    statKey: null,
+    subjectName: null,
+    team: null,
+    espnAthleteId: null,
+    line: null,
+    side: null,
+    fanduelMarketId: null,
+    fanduelSelectionId: null,
+    result: 'miss' as const,
+    resultNote: null,
+    updatedAt: '',
+    updatedBy: '',
+  }))
+  expect(officialMisses(picks, [sheetWeek, appWeek, special], person)).toBe(4)
+})
+
+function americanToDecimalProduct(): number {
+  const one = 1 + 100 / 110
+  return one * one
+}

@@ -1,0 +1,225 @@
+import { withKnownAthlete } from './domain/knownAthletes'
+import type { LedgerEntry, Pick, Player, PoolState, PotSnapshot, Week } from './domain/types'
+import { supabase } from './supabase'
+
+export const SEASON_ID = 'season-2026'
+
+type SeasonRow = {
+  id: string
+  name: string
+  buy_in_cents: number
+  miss_fee_cents: number
+  weekly_stake_bps: number
+  monday_stake_bps: number
+  odds_floor: number
+  monday_threshold_bps: number
+  fanduel_state: string
+}
+
+type PlayerRow = {
+  id: string
+  name: string
+  email: string
+  is_commissioner: boolean
+  active: boolean
+  sheet_official: string | null
+  sheet_specials: string | null
+}
+
+type WeekRow = {
+  id: string
+  label: string
+  type: Week['type']
+  status: Week['status']
+  ledger_mode: Week['ledgerMode']
+  sort_order: number
+  locks_at: string | null
+  parent_week_id: string | null
+  eligible_player_ids: string[] | null
+  monday_rule: boolean
+  espn_week: number | null
+  settled_stake_cents: number | null
+  settled_miss_fee_cents: number | null
+  settled_ticket_status: Week['settledTicketStatus']
+  settled_payout_cents: number | null
+  settled_odds: number | null
+}
+
+type PickRow = {
+  id: string
+  week_id: string
+  player_id: string
+  description: string
+  american_odds: number | null
+  stat_key: Pick['statKey']
+  subject_name: string | null
+  team: string | null
+  espn_athlete_id: string | null
+  line: number | null
+  side: Pick['side']
+  fanduel_market_id: string | null
+  fanduel_selection_id: string | null
+  result: Pick['result']
+  result_note: string | null
+  updated_at: string
+  updated_by: string | null
+}
+
+type LedgerRow = {
+  id: string
+  week_id: string | null
+  player_id: string | null
+  type: LedgerEntry['type']
+  amount_cents: number
+  note: string
+  created_at: string
+  created_by: string | null
+  generated: boolean
+}
+
+type SnapshotRow = {
+  id: string
+  label: string
+  pot_cents: number
+  kind: PotSnapshot['kind']
+}
+
+export function toPayload(state: PoolState) {
+  return { seasonId: SEASON_ID, ...state }
+}
+
+function weekFromRow(row: WeekRow): Week {
+  return {
+    id: row.id,
+    label: row.label,
+    type: row.type,
+    status: row.status,
+    ledgerMode: row.ledger_mode,
+    sortOrder: Number(row.sort_order),
+    locksAt: row.locks_at,
+    parentWeekId: row.parent_week_id,
+    eligiblePlayerIds: row.eligible_player_ids,
+    mondayRule: row.monday_rule,
+    espnWeek: row.espn_week,
+    settledStakeCents: row.settled_stake_cents,
+    settledMissFeeCents: row.settled_miss_fee_cents,
+    settledTicketStatus: row.settled_ticket_status,
+    settledPayoutCents: row.settled_payout_cents,
+    settledOdds: row.settled_odds,
+  }
+}
+
+function pickFromRow(row: PickRow): Pick {
+  return withKnownAthlete({
+    id: row.id,
+    weekId: row.week_id,
+    playerId: row.player_id,
+    description: row.description,
+    americanOdds: row.american_odds,
+    statKey: row.stat_key,
+    subjectName: row.subject_name,
+    team: row.team,
+    espnAthleteId: row.espn_athlete_id,
+    line: row.line == null ? null : Number(row.line),
+    side: row.side,
+    fanduelMarketId: row.fanduel_market_id,
+    fanduelSelectionId: row.fanduel_selection_id,
+    result: row.result,
+    resultNote: row.result_note,
+    updatedAt: row.updated_at,
+    updatedBy: row.updated_by ?? '',
+  })
+}
+
+export async function claimSession(code: string | null): Promise<string | null> {
+  const { data, error } = await supabase.rpc('claim_session', { code })
+  if (error) throw error
+  return data
+}
+
+export async function loadPool(): Promise<PoolState> {
+  const [seasons, players, weeks, picks, ledger, snapshots] = await Promise.all([
+    supabase.from('seasons').select('*').eq('id', SEASON_ID).maybeSingle(),
+    supabase.from('players').select('id, name, email, is_commissioner, active, sheet_official, sheet_specials, sort_order').order('sort_order'),
+    supabase.from('weeks').select('*').order('sort_order'),
+    supabase.from('picks').select('*'),
+    supabase.from('ledger_entries').select('*').order('created_at'),
+    supabase.from('pot_snapshots').select('*').order('id'),
+  ])
+  for (const result of [seasons, players, weeks, picks, ledger, snapshots]) {
+    if (result.error) throw result.error
+  }
+  const season = seasons.data as SeasonRow | null
+  if (!season) throw new Error('The pool is not in the database yet.')
+  return {
+    settings: {
+      seasonName: season.name,
+      buyInCents: season.buy_in_cents,
+      missFeeCents: season.miss_fee_cents,
+      weeklyStakeBps: season.weekly_stake_bps,
+      mondayStakeBps: season.monday_stake_bps,
+      oddsFloor: season.odds_floor,
+      mondayThresholdBps: season.monday_threshold_bps,
+      fanduelState: season.fanduel_state,
+    },
+    players: ((players.data ?? []) as PlayerRow[]).map(
+      (row): Player => ({
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        isCommissioner: row.is_commissioner,
+        active: row.active,
+        sheetOfficial: row.sheet_official,
+        sheetSpecials: row.sheet_specials,
+      }),
+    ),
+    weeks: ((weeks.data ?? []) as WeekRow[]).map(weekFromRow),
+    picks: ((picks.data ?? []) as PickRow[]).map(pickFromRow),
+    ledger: ((ledger.data ?? []) as LedgerRow[]).map(
+      (row): LedgerEntry => ({
+        id: row.id,
+        weekId: row.week_id,
+        playerId: row.player_id,
+        type: row.type,
+        amountCents: row.amount_cents,
+        note: row.note,
+        createdAt: row.created_at,
+        createdBy: row.created_by,
+        generated: row.generated,
+      }),
+    ),
+    snapshots: ((snapshots.data ?? []) as SnapshotRow[]).map((row) => ({
+      label: row.label,
+      potCents: row.pot_cents,
+      kind: row.kind,
+    })),
+  }
+}
+
+export async function savePool(state: PoolState): Promise<void> {
+  const { error } = await supabase.rpc('replace_pool', { payload: toPayload(state) })
+  if (error) throw error
+}
+
+export async function saveOwnPick(pick: Pick): Promise<void> {
+  const { error } = await supabase.from('picks').upsert({
+    id: pick.id,
+    week_id: pick.weekId,
+    player_id: pick.playerId,
+    description: pick.description,
+    american_odds: pick.americanOdds,
+    stat_key: pick.statKey,
+    subject_name: pick.subjectName,
+    team: pick.team,
+    espn_athlete_id: pick.espnAthleteId,
+    line: pick.line,
+    side: pick.side,
+    fanduel_market_id: pick.fanduelMarketId || null,
+    fanduel_selection_id: pick.fanduelSelectionId || null,
+    result: pick.result,
+    result_note: pick.resultNote,
+    updated_at: pick.updatedAt,
+    updated_by: pick.updatedBy || null,
+  })
+  if (error) throw error
+}

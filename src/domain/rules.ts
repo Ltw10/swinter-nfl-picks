@@ -1,0 +1,68 @@
+import type { Pick, Player, PoolState, Settings, Week } from './types'
+import { isOddsAllowed } from './odds'
+
+export function isCommissioner(state: PoolState, playerId: string): boolean {
+  return state.players.some((player) => player.id === playerId && player.isCommissioner && player.active)
+}
+
+export function activePlayers(state: PoolState): Player[] {
+  return state.players.filter((player) => player.active)
+}
+
+export function weekById(state: PoolState, weekId: string): Week | undefined {
+  return state.weeks.find((week) => week.id === weekId)
+}
+
+export function pickFor(state: PoolState, weekId: string, playerId: string): Pick | undefined {
+  return state.picks.find((pick) => pick.weekId === weekId && pick.playerId === playerId)
+}
+
+export function picksForWeek(state: PoolState, weekId: string): Pick[] {
+  return state.picks.filter((pick) => pick.weekId === weekId)
+}
+
+/** Monday opens only when someone hit, and the hit count is at or below the roster threshold. */
+export function mondayShouldOpen(hitCount: number, rosterCount: number, thresholdBps: number): boolean {
+  if (hitCount <= 0 || rosterCount <= 0) return false
+  const limit = Math.floor((rosterCount * thresholdBps) / 10000)
+  return hitCount <= limit
+}
+
+export function stakeBpsFor(week: Week, settings: Settings): number {
+  return week.type === 'special' ? settings.mondayStakeBps : settings.weeklyStakeBps
+}
+
+export function canPlayerPick(state: PoolState, actorId: string, week: Week, targetPlayerId: string): string | null {
+  const commissioner = isCommissioner(state, actorId)
+  if (!commissioner && actorId !== targetPlayerId) return 'You can only file your own leg.'
+  if (!state.players.some((player) => player.id === targetPlayerId && player.active)) {
+    return 'That player is not in the pool.'
+  }
+  if (week.status === 'void') return 'This week is void.'
+  if (week.status === 'scheduled') return 'This week is not open yet.'
+  if (!commissioner && week.status !== 'open') return 'Picks are locked.'
+  if (week.eligiblePlayerIds && !week.eligiblePlayerIds.includes(targetPlayerId) && !commissioner) {
+    return 'Monday is only open to players who hit on Sunday.'
+  }
+  return null
+}
+
+export function pickBlockReason(
+  state: PoolState,
+  actorId: string,
+  week: Week,
+  targetPlayerId: string,
+  odds: number | null,
+): string | null {
+  const eligibility = canPlayerPick(state, actorId, week, targetPlayerId)
+  if (eligibility) return eligibility
+  if (odds == null && !isCommissioner(state, actorId)) return 'Enter the FanDuel odds for this leg.'
+  if (odds != null && !isCommissioner(state, actorId) && !isOddsAllowed(odds, state.settings.oddsFloor)) {
+    return `Odds have to be ${state.settings.oddsFloor} or longer.`
+  }
+  return null
+}
+
+export function hitters(state: PoolState, weekId: string): Player[] {
+  return activePlayers(state).filter((player) => pickFor(state, weekId, player.id)?.result === 'hit')
+}
