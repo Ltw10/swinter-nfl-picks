@@ -183,7 +183,10 @@ export function PickEditor({
               setOdds(event.target.value)
             }}
             placeholder="-150"
-            inputMode="numeric"
+            inputMode="text"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
           />
         </label>
       </div>
