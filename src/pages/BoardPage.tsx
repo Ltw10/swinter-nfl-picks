@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PickEditor } from '../components/PickEditor'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican } from '../domain/odds'
 import { canPlayerPick, currentWeek, stakeBpsFor } from '../domain/rules'
 import type { Pick, Player, PoolState, Week } from '../domain/types'
+import { datesForWeek, formatBoardDates, formatSlateDates, knownDatesForWeek } from '../domain/weekDates'
 import { usePool } from '../store'
 
 function PickCell({
@@ -61,6 +62,15 @@ function PickText({ pick }: { pick: Pick | undefined }) {
   )
 }
 
+function WeekTitle({ week, date }: { week: Week; date?: string }) {
+  return (
+    <>
+      <Link to={`/week/${week.id}`}>{week.label}</Link>
+      {date && <span className="board-date">{date}</span>}
+    </>
+  )
+}
+
 export function BoardPage() {
   const { state, actor } = usePool()
   const [selected, setSelected] = useState<{ weekId: string; playerId: string } | null>(null)
@@ -74,6 +84,8 @@ export function BoardPage() {
   const open = current?.status === 'open' ? current : undefined
   const stake = open ? stakeCents(pot, stakeBpsFor(open, state.settings)) : null
   const selectedWeek = selected ? weeks.find((week) => week.id === selected.weekId) : undefined
+  const seasonYear = Number(state.settings.seasonName) || 2026
+  const [weekDates, setWeekDates] = useState<Record<string, { board: string; full: string }>>({})
   const editor =
     selected && selectedWeek ? (
       <PickEditor
@@ -83,6 +95,38 @@ export function BoardPage() {
         onDone={() => setSelected(null)}
       />
     ) : null
+
+  useEffect(() => {
+    const initial: Record<string, { board: string; full: string }> = {}
+    for (const week of weeks) {
+      const dates = knownDatesForWeek(week, seasonYear)
+      const board = formatBoardDates(dates)
+      const full = formatSlateDates(dates)
+      if (board && full) initial[week.id] = { board, full }
+    }
+    setWeekDates(initial)
+    let alive = true
+    void Promise.all(
+      weeks.map(async (week) => {
+        const dates = await datesForWeek(week, state.picks, seasonYear)
+        const board = formatBoardDates(dates)
+        const full = formatSlateDates(dates)
+        return board && full ? ([week.id, { board, full }] as const) : null
+      }),
+    ).then((rows) => {
+      if (!alive) return
+      setWeekDates((current) => {
+        const next = { ...current }
+        for (const row of rows) {
+          if (row) next[row[0]] = row[1]
+        }
+        return next
+      })
+    })
+    return () => {
+      alive = false
+    }
+  }, [seasonYear, state.picks, weeks.map((week) => week.id).join('|')])
 
   useLayoutEffect(() => {
     const wrap = boardScroll.current
@@ -133,7 +177,7 @@ export function BoardPage() {
               {currentWeeks.map((week) => (
                 <tr key={week.id}>
                   <th>
-                    <Link to={`/week/${week.id}`}>{week.label}</Link>
+                    <WeekTitle week={week} date={weekDates[week.id]?.full} />
                   </th>
                   {players.map((player) => (
                     <PickCell
@@ -160,7 +204,7 @@ export function BoardPage() {
               <th>Player</th>
               {weeks.map((week) => (
                 <th key={week.id} data-week={week.id} className={week.status === 'open' ? 'is-open' : undefined}>
-                  <Link to={`/week/${week.id}`}>{week.label}</Link>
+                  <WeekTitle week={week} date={weekDates[week.id]?.board} />
                 </th>
               ))}
             </tr>

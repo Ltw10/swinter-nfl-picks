@@ -49,6 +49,19 @@ export function knownOpener(seasonYear: number): string | null {
   return seasonYear === 2026 ? '2026-09-09' : null
 }
 
+/** Dates that can be shown before the ESPN scoreboard answers. */
+export function knownDatesForWeek(week: Week, seasonYear: number): string[] {
+  if (isNumberedWeek(week.label)) {
+    const sunday = knownSunday(seasonYear, week.espnWeek)
+    return sunday ? [sunday] : []
+  }
+  if (isOpeningDay(week.label)) {
+    const opener = knownOpener(seasonYear)
+    return opener ? [opener] : []
+  }
+  return []
+}
+
 export function firstGameDate(games: SlateGame[]): string | null {
   return games.map((game) => game.date).sort()[0] ?? null
 }
@@ -145,37 +158,62 @@ export function formatSlateDates(dates: string[]): string | null {
   return `${formatted[0]} – ${formatted[formatted.length - 1]}`
 }
 
-export async function dateLabelForWeek(week: Week, picks: Pick[], seasonYear: number): Promise<string | null> {
+/** Compact date for the board columns, such as Sun, Dec 20. */
+export function formatBoardDates(dates: string[]): string | null {
+  if (dates.length === 0) return null
+  const short = (date: string) =>
+    new Intl.DateTimeFormat('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${date}T12:00:00Z`))
+  if (dates.length === 1) return short(dates[0])
+  const first = new Date(`${dates[0]}T12:00:00Z`)
+  const last = new Date(`${dates[dates.length - 1]}T12:00:00Z`)
+  const sameMonth = first.getUTCMonth() === last.getUTCMonth() && first.getUTCFullYear() === last.getUTCFullYear()
+  if (sameMonth) {
+    const month = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(first)
+    return `${month} ${first.getUTCDate()}–${last.getUTCDate()}`
+  }
+  return `${short(dates[0])} – ${short(dates[dates.length - 1])}`
+}
+
+export async function datesForWeek(week: Week, picks: Pick[], seasonYear: number): Promise<string[]> {
   if (isNumberedWeek(week.label)) {
     const fallback = knownSunday(seasonYear, week.espnWeek)
-    if (week.espnWeek == null) return formatSlateDates(fallback ? [fallback] : [])
+    if (week.espnWeek == null) return fallback ? [fallback] : []
     try {
       const games = await fetchSlateGames(seasonYear, week.espnWeek)
       const sunday = games.find((game) => game.weekday === 'Sun')?.date ?? fallback
-      return formatSlateDates(sunday ? [sunday] : [])
+      return sunday ? [sunday] : []
     } catch {
-      return formatSlateDates(fallback ? [fallback] : [])
+      return fallback ? [fallback] : []
     }
   }
 
   if (isOpeningDay(week.label)) {
     const fallback = knownOpener(seasonYear)
-    if (week.espnWeek == null) return formatSlateDates(fallback ? [fallback] : [])
+    if (week.espnWeek == null) return fallback ? [fallback] : []
     try {
       const games = await fetchSlateGames(seasonYear, week.espnWeek)
       const opener = firstGameDate(games) ?? fallback
-      return formatSlateDates(opener ? [opener] : [])
+      return opener ? [opener] : []
     } catch {
-      return formatSlateDates(fallback ? [fallback] : [])
+      return fallback ? [fallback] : []
     }
   }
 
   const teams = picks.filter((pick) => pick.weekId === week.id).flatMap((pick) => (pick.team ? [pick.team] : []))
-  if (week.espnWeek == null) return null
+  if (week.espnWeek == null) return []
   const current = await fetchSlateGames(seasonYear, week.espnWeek).catch(() => [])
   const onThisWeek = datesFromGames(current, teams, week.label)
-  if (onThisWeek.length > 0) return formatSlateDates(onThisWeek)
+  if (onThisWeek.length > 0) return onThisWeek
   const nearby = nearbyWeeks(week.espnWeek).filter((espnWeek) => espnWeek !== week.espnWeek)
   const games = (await Promise.all(nearby.map((espnWeek) => fetchSlateGames(seasonYear, espnWeek).catch(() => [])))).flat()
-  return formatSlateDates(datesFromGames(games, teams, week.label))
+  return datesFromGames(games, teams, week.label)
+}
+
+export async function dateLabelForWeek(week: Week, picks: Pick[], seasonYear: number): Promise<string | null> {
+  return formatSlateDates(await datesForWeek(week, picks, seasonYear))
 }

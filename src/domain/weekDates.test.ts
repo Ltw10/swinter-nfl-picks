@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { datesFromGames, firstGameDate, formatSlateDates, knownSunday, type SlateGame } from './weekDates'
+import { datesFromGames, firstGameDate, formatBoardDates, formatSlateDates, knownSunday, type SlateGame } from './weekDates'
 
 const games: SlateGame[] = [
   { date: '2026-11-15', weekday: 'Sun', teams: ['BAL', 'NO'] },
@@ -15,6 +15,11 @@ describe('week dates', () => {
   it('knows the 2026 Sunday for a numbered week', () => {
     expect(knownSunday(2026, 15)).toBe('2026-12-20')
     expect(formatSlateDates(['2026-12-20'])).toBe('Sunday, December 20, 2026')
+    expect(formatBoardDates(['2026-12-20'])).toBe('Sun, Dec 20')
+  })
+
+  it('shortens a multi-day slate for the board', () => {
+    expect(formatBoardDates(['2026-11-15', '2026-11-16'])).toBe('Nov 15–16')
   })
 
   it('dates a Monday special from that Monday game, not the Sunday game', () => {
