@@ -2,7 +2,7 @@ import { parseCsv } from './importSpreadsheet'
 import { parseDollarsCell, stakeCents } from './money'
 import { payoutCentsFor } from './odds'
 import { ticketFromResults } from './rules'
-import type { Pick, PoolState, PotSnapshot, TicketStatus, Week } from './types'
+import type { Pick, PoolState, TicketStatus, Week } from './types'
 
 export interface PotPoint {
   label: string
@@ -74,10 +74,6 @@ export function sheetMoneyColumns(csv: string): (SheetMoney | undefined)[] {
   })
 }
 
-function weekLabel(snapshot: PotSnapshot): string {
-  return snapshot.label.replace(/^After\s+/, '')
-}
-
 function picksFor(state: PoolState, weekId: string): Pick[] {
   return state.picks.filter((pick) => pick.weekId === weekId)
 }
@@ -117,35 +113,50 @@ function winPayout(stake: number, replay: ReplayWeek): number | null {
   return replay.impliedPayout
 }
 
+function startingPot(state: PoolState, columns: (SheetMoney | undefined)[], weeks: Week[]): number {
+  const roster = state.players.filter((player) => player.active).length
+  const buyInPot = state.settings.buyInCents * roster
+  if (buyInPot > 0) return buyInPot
+  return columns[weeks[0]?.sortOrder ?? 0]?.currentCents ?? 0
+}
+
+/** Apply the week's stake, miss fees, and ticket result to the pot that entered the week. */
+export function potAfterWeek(potCents: number, week: Week, state: PoolState, row?: SheetMoney): number {
+  if (week.ledgerMode === 'sheet' && row?.nextCents != null) return row.nextCents
+  const replay = replayWeek(state, week, row)
+  if (replay.ticket === 'pending') return potCents
+  if (replay.ticket === 'void') return potCents
+  const stake = week.settledStakeCents ?? replay.actualStake ?? stakeCents(potCents, stakeBps(week, state))
+  if (replay.ticket === 'won') {
+    const payout = week.settledPayoutCents ?? winPayout(stake, replay)
+    return payout == null ? potCents : potCents - stake + payout
+  }
+  return potCents - stake + replay.missFee
+}
+
 export function buildPotSeries(state: PoolState, csv: string): PotPoint[] {
   const columns = sheetMoneyColumns(csv)
   const weeks = [...state.weeks].sort((a, b) => a.sortOrder - b.sortOrder)
-  const snapshots = state.snapshots.filter((point) => point.potCents > 0)
-  const opening = columns[weeks[0]?.sortOrder ?? 0]?.currentCents
-  const start = opening ?? snapshots[0]?.potCents ?? 0
-  if (snapshots.length === 0 && start === 0) return []
+  const settled = weeks.filter((week) => week.status === 'settled')
+  const start = startingPot(state, columns, weeks)
+  if (start === 0 && settled.length === 0) return []
 
   const points: PotPoint[] = [{ label: 'Opening', potCents: start, altCents: start, oneLeg: false }]
   let actual = start
   let alt = start
   let diverged = false
-  let weekIndex = 0
-  for (const snapshot of snapshots) {
-    const label = weekLabel(snapshot)
-    while (weekIndex < weeks.length && weeks[weekIndex]?.label !== label) weekIndex += 1
-    const week = weeks[weekIndex]
-    if (week) weekIndex += 1
-    const row = week ? columns[week.sortOrder] : undefined
+  for (const week of settled) {
+    const row = columns[week.sortOrder]
     const replay = replayWeek(state, week, row)
     const previousActual = actual
-    actual = snapshot.potCents
+    actual = potAfterWeek(actual, week, state, row)
 
     if (replay.oneLeg && replay.odds != null && replay.odds !== 0 && replay.actualStake != null) {
       const stake = diverged ? stakeCents(alt, stakeBps(week, state)) : replay.actualStake
       alt = alt - stake + payoutCentsFor(stake, replay.odds)
       diverged = true
     } else if (!diverged) {
-      alt = replay.oneLeg ? alt : alt + (snapshot.potCents - previousActual)
+      alt = replay.oneLeg ? alt : alt + (actual - previousActual)
     } else if (replay.ticket === 'won') {
       const stake = stakeCents(alt, stakeBps(week, state))
       const payout = winPayout(stake, replay)
@@ -155,7 +166,7 @@ export function buildPotSeries(state: PoolState, csv: string): PotPoint[] {
       alt = alt - stake + replay.missFee
     }
 
-    points.push({ label, potCents: actual, altCents: alt, oneLeg: replay.oneLeg })
+    points.push({ label: week.label, potCents: actual, altCents: alt, oneLeg: replay.oneLeg })
   }
   const live = state.ledger.reduce((sum, entry) => sum + entry.amountCents, 0)
   const last = points[points.length - 1]

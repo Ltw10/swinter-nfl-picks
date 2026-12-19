@@ -24,6 +24,13 @@ describe('pot chart', () => {
     expect(series.at(-1)).toMatchObject({ label: 'Week 14', potCents: 9343 })
   })
 
+  it('rebuilds the week-by-week pot even when stored snapshots are gone', () => {
+    const rebuilt = buildPotSeries({ ...state, snapshots: [] }, csv)
+    expect(rebuilt.map((point) => point.label)).toEqual(series.map((point) => point.label))
+    expect(rebuilt.map((point) => point.potCents)).toEqual(series.map((point) => point.potCents))
+    expect(rebuilt.at(-1)).toMatchObject({ label: 'Week 14', potCents: 9343 })
+  })
+
   it('marks the weeks lost by a single five-dollar miss', () => {
     expect(series.filter((point) => point.oneLeg).map((point) => point.label)).toEqual(['Week 4', 'Week 8', 'Week 14'])
   })
@@ -69,9 +76,33 @@ describe('pot chart', () => {
       ledger: [{ ...state.ledger[0], amountCents: 8000 }],
     }
     const extra = buildPotSeries(settled, csv).find((point) => point.label === 'Extra')
-    expect(extra).toMatchObject({ oneLeg: true, potCents: 8000, altCents: expect.any(Number) })
+    expect(extra).toMatchObject({ oneLeg: true, potCents: 9343 - 1000 + 500, altCents: expect.any(Number) })
     const previous = buildPotSeries(settled, csv)
     const before = previous[previous.findIndex((point) => point.label === 'Extra') - 1]
     expect(extra && before && extra.altCents - before.altCents).toBe(-1000 + 2000)
+  })
+
+  it('adds an app week from the 15% stake and $5 misses', () => {
+    const settled: PoolState = {
+      ...state,
+      snapshots: [],
+      weeks: state.weeks.map((week) =>
+        week.label === 'Week 15'
+          ? { ...week, ledgerMode: 'app', settledTicketStatus: 'lost', settledStakeCents: 1401, status: 'settled' }
+          : week,
+      ),
+      picks: [
+        ...state.picks,
+        {
+          ...state.picks[0],
+          id: 'week-15-miss',
+          weekId: state.weeks.find((week) => week.label === 'Week 15')?.id ?? '',
+          result: 'miss',
+        },
+      ],
+      ledger: [{ ...state.ledger[0], amountCents: 9343 - 1401 + 500 }],
+    }
+    const week15 = buildPotSeries(settled, csv).find((point) => point.label === 'Week 15')
+    expect(week15).toMatchObject({ potCents: 9343 - 1401 + 500, oneLeg: true })
   })
 })

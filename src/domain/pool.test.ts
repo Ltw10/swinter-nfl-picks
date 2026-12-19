@@ -220,6 +220,32 @@ describe('pool rules', () => {
     expect(potExcludingWeek(next, 'missing')).toBe(8000 - 1200 + 1500)
     expect(next.weeks.some((item) => item.mondayRule)).toBe(false)
     expect(gradedRecord(next.picks, next.weeks, 'f', 'official')).toEqual({ wins: 0, losses: 1 })
+    expect(next.snapshots).toEqual([{ label: 'After Week 1', potCents: 8300, kind: 'app' }])
+  })
+
+  it('keeps earlier pot history when a later week is settled', () => {
+    const start = pool()
+    start.snapshots = [
+      { label: 'After Opening Day', potCents: 8300, kind: 'sheet' },
+      { label: 'After Week 14', potCents: 9343, kind: 'sheet' },
+    ]
+    const next = reduce(start, {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-21T00:00:00.000Z',
+      weekId: 'w1',
+      grades: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => grade(id, 'hit')),
+      stakeCents: 1200,
+      payoutCents: 2400,
+      ticketStatus: 'won',
+      ticketOdds: 100,
+      postMoney: true,
+    })
+    expect(next.snapshots).toEqual([
+      { label: 'After Opening Day', potCents: 8300, kind: 'sheet' },
+      { label: 'After Week 14', potCents: 9343, kind: 'sheet' },
+      { label: 'After Week 1', potCents: 9200, kind: 'app' },
+    ])
   })
 
   it('opens Monday for the players who hit when half or fewer hit', () => {

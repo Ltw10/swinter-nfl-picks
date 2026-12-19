@@ -408,7 +408,7 @@ function applyAction(state: PoolState, action: Action): PoolState {
           generated: true,
         })
       }
-      const snapshots = next.snapshots.filter((snapshot) => snapshot.kind === 'app' && snapshot.label !== `After ${week.label}`)
+      const snapshots = next.snapshots.filter((snapshot) => !(snapshot.kind === 'app' && snapshot.label === `After ${week.label}`))
       const pot = [...ledgerWithoutWeek(next, week.id), ...generated].reduce((sum, entry) => sum + entry.amountCents, 0)
       snapshots.push({ label: `After ${week.label}`, potCents: pot, kind: 'app' })
       next = { ...next, ledger: [...ledgerWithoutWeek(next, week.id), ...generated], snapshots }
