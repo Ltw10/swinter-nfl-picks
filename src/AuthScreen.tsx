@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AuthFrame } from './AuthFrame'
+import { friendlyAuthError } from './authErrors'
 import { beginCodeSignIn, clearPasswordRequirement, requirePasswordAfterCode } from './authPassword'
 import { supabase } from './supabase'
 
@@ -20,7 +21,7 @@ export function AuthScreen({
   const [password, setPassword] = useState('')
   const [otp, setOtp] = useState('')
   const [creating, setCreating] = useState(false)
-  const [useCode, setUseCode] = useState(false)
+  const [forgot, setForgot] = useState(false)
   const [codeSent, setCodeSent] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [code, setCode] = useState('')
@@ -37,7 +38,7 @@ export function AuthScreen({
       password,
     })
     setBusy(false)
-    if (signInError) setLocalError(signInError.message)
+    if (signInError) setLocalError(friendlyAuthError(signInError, 'sign-in'))
     else clearPasswordRequirement()
   }
 
@@ -55,7 +56,7 @@ export function AuthScreen({
     })
     setBusy(false)
     if (signUpError) {
-      setLocalError(signUpError.message)
+      setLocalError(friendlyAuthError(signUpError, 'sign-up'))
       return
     }
     clearPasswordRequirement()
@@ -75,7 +76,7 @@ export function AuthScreen({
       type: 'signup',
     })
     setBusy(false)
-    if (verifyError) setLocalError(verifyError.message)
+    if (verifyError) setLocalError(friendlyAuthError(verifyError, 'confirm'))
     else clearPasswordRequirement()
   }
 
@@ -89,7 +90,7 @@ export function AuthScreen({
     })
     setBusy(false)
     if (sendError) {
-      setLocalError(sendError.message)
+      setLocalError(friendlyAuthError(sendError, 'forgot-send'))
       return
     }
     setCodeSent(true)
@@ -108,7 +109,7 @@ export function AuthScreen({
     setBusy(false)
     if (verifyError) {
       clearPasswordRequirement()
-      setLocalError(verifyError.message)
+      setLocalError(friendlyAuthError(verifyError, 'forgot-verify'))
       return
     }
     if (data.user) requirePasswordAfterCode(data.user.id)
@@ -132,8 +133,8 @@ export function AuthScreen({
       ? 'Loading the pool'
       : confirming
         ? 'Confirm your account'
-        : useCode
-          ? 'Sign in with a code'
+        : forgot
+          ? 'Forgot password'
           : creating
             ? 'Create an account'
             : mode === 'unlinked'
@@ -145,8 +146,10 @@ export function AuthScreen({
       ? 'Checking your sign-in…'
       : confirming
         ? 'Enter the one-time code from your email. After that, sign in with your password.'
-        : useCode
-          ? 'After the code, you will set a password for the next sign-in.'
+        : forgot
+          ? codeSent
+            ? 'Enter the code from your email, then choose a new password.'
+            : 'Use this only if you cannot sign in with your password. We will email a one-time code, then you will choose a new password.'
           : creating
             ? 'Use the email a commissioner saved on the roster. The password needs at least 8 characters.'
             : mode === 'unlinked'
@@ -172,7 +175,7 @@ export function AuthScreen({
             </button>
           </form>
         )}
-        {mode === 'signed-out' && !confirming && useCode && (
+        {mode === 'signed-out' && !confirming && forgot && (
           <form className="auth-form" onSubmit={codeSent ? verifyCode : sendCode}>
             <label className="field">
               Email
@@ -197,24 +200,25 @@ export function AuthScreen({
               </label>
             )}
             <button className="btn primary" type="submit" disabled={busy}>
-              {codeSent ? 'Sign in' : 'Email me a code'}
+              {codeSent ? 'Continue' : 'Email me a code'}
             </button>
             <div className="auth-links">
               <button
                 className="auth-link"
                 type="button"
                 onClick={() => {
-                  setUseCode(false)
+                  setForgot(false)
                   setCodeSent(false)
+                  setOtp('')
                   setLocalError(null)
                 }}
               >
-                Use a password
+                Back to sign in
               </button>
             </div>
           </form>
         )}
-        {mode === 'signed-out' && !confirming && !useCode && (
+        {mode === 'signed-out' && !confirming && !forgot && (
           <form className="auth-form" onSubmit={creating ? createAccount : signIn}>
             <label className="field">
               Email
@@ -251,16 +255,20 @@ export function AuthScreen({
               >
                 {creating ? 'I already have a password' : 'Create an account'}
               </button>
-              <button
-                className="auth-link"
-                type="button"
-                onClick={() => {
-                  setUseCode(true)
-                  setLocalError(null)
-                }}
-              >
-                Use an email code
-              </button>
+              {!creating && (
+                <button
+                  className="auth-link"
+                  type="button"
+                  onClick={() => {
+                    setForgot(true)
+                    setCodeSent(false)
+                    setOtp('')
+                    setLocalError(null)
+                  }}
+                >
+                  Forgot password
+                </button>
+              )}
             </div>
           </form>
         )}

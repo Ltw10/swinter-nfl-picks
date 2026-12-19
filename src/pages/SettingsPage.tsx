@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { friendlyAuthError } from '../authErrors'
 import { saveRefreshedStats } from '../db'
 import { supabase } from '../supabase'
 import { centsToDollarInput, dollarsToCents, formatUsd, potCents } from '../domain/money'
@@ -90,7 +91,7 @@ export function SettingsPage() {
     const { error } = await supabase.auth.updateUser({ password: nextPassword })
     setSavingPassword(false)
     if (error) {
-      setMessage(error.message)
+      setMessage(friendlyAuthError(error, 'set-password'))
       return
     }
     setNextPassword('')
@@ -148,7 +149,7 @@ export function SettingsPage() {
 
       <section className="card">
         <h2>Password</h2>
-        <p className="tiny">Save a password for this signed-in account. The next sign-in can use it instead of an email code.</p>
+        <p className="tiny">Save a password for this signed-in account. The next sign-in will use it.</p>
         <form className="fields" onSubmit={(event) => void savePassword(event)}>
           <label className="field">
             New password

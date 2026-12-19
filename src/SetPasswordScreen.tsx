@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AuthFrame } from './AuthFrame'
+import { friendlyAuthError } from './authErrors'
 import { clearPasswordRequirement, passwordProblem } from './authPassword'
 import { supabase } from './supabase'
 
@@ -29,7 +30,7 @@ export function SetPasswordScreen({
     const { error: saveError } = await supabase.auth.updateUser({ password })
     setBusy(false)
     if (saveError) {
-      setError(saveError.message)
+      setError(friendlyAuthError(saveError, 'set-password'))
       return
     }
     clearPasswordRequirement()
@@ -41,8 +42,8 @@ export function SetPasswordScreen({
       heading="Set a password"
       lede={
         email
-          ? `You signed in as ${email} with an email code. Choose a password so the next sign-in does not need a code.`
-          : 'You signed in with an email code. Choose a password so the next sign-in does not need a code.'
+          ? `Choose a new password for ${email}. The next sign-in will use this password.`
+          : 'Choose a new password. The next sign-in will use this password.'
       }
     >
       <form className="auth-form" onSubmit={(event) => void save(event)}>
