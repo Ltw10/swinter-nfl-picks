@@ -1,4 +1,4 @@
-import { parseDollarsCell } from './money'
+import { parseDollarsCell, stakeCents } from './money'
 import { classifyWeeks, isAddedSlateLabel, isMondaySpecialLabel } from './rules'
 import type { Pick, Player, PoolState, Settings, Week } from './types'
 
@@ -85,6 +85,73 @@ export function espnWeekFromLabel(label: string): number | null {
 
 function rowLabel(row: string[]): string {
   return (row[0] ?? '').trim()
+}
+
+function listedStakeBps(cell: string): number | null {
+  const match = cell.match(/\((\d+(?:\.\d+)?)%\)/)
+  if (!match) return null
+  const percent = Number(match[1])
+  if (!Number.isFinite(percent)) return null
+  return Math.round(percent * 100)
+}
+
+/** Use the sheet percent when the bet matches it. Otherwise keep the percent that week's bet actually was. */
+export function sheetStakeBps(
+  betCell: string,
+  potCents: number | null,
+  betCents: number | null,
+  fallbackBps: number | null = null,
+): number | null {
+  const listed = listedStakeBps(betCell)
+  for (const bps of [listed, fallbackBps]) {
+    if (bps != null && potCents != null && betCents != null && Math.abs(stakeCents(potCents, bps) - betCents) <= 1) {
+      return bps
+    }
+  }
+  if (potCents != null && potCents > 0 && betCents != null) return Math.round((betCents / potCents) * 10000)
+  return listed ?? fallbackBps
+}
+
+function sheetMoneyRows(csv: string): { headers: string[]; bets: string[]; pots: string[] } {
+  const rows = parseCsv(csv)
+  const headers = (rows[0] ?? []).slice(1).map((header) => header.trim())
+  let bets: string[] = []
+  let pots: string[] = []
+  for (const row of rows.slice(1)) {
+    const label = rowLabel(row).replace(/:$/, '')
+    if (label === 'Bet Amount') bets = row
+    if (label === 'Current Pot Amount') pots = row
+  }
+  return { headers, bets, pots }
+}
+
+/** Fill a sheet week's stake from that week's Bet Amount. Leaves a stake that is already stored. */
+export function withSheetStakes(state: PoolState, csv: string): PoolState {
+  const { headers, bets, pots } = sheetMoneyRows(csv)
+  const byLabel = new Map<string, { betCell: string; potCents: number | null; betCents: number | null }>()
+  headers.forEach((label, index) => {
+    if (!label) return
+    const betCell = bets[index + 1] ?? ''
+    byLabel.set(label, {
+      betCell,
+      potCents: parseDollarsCell(pots[index + 1] ?? ''),
+      betCents: parseDollarsCell(betCell),
+    })
+  })
+  return {
+    ...state,
+    weeks: state.weeks.map((week) => {
+      if (week.ledgerMode !== 'sheet') return week
+      const sheet = byLabel.get(week.label)
+      if (!sheet || sheet.betCents == null) return week
+      const fallback = week.type === 'special' ? state.settings.mondayStakeBps : state.settings.weeklyStakeBps
+      return {
+        ...week,
+        stakeBps: week.stakeBps ?? sheetStakeBps(sheet.betCell, sheet.potCents, sheet.betCents, fallback),
+        settledStakeCents: week.settledStakeCents ?? sheet.betCents,
+      }
+    }),
+  }
 }
 
 export function importSpreadsheet(csv: string): PoolState {
@@ -229,7 +296,7 @@ export function importSpreadsheet(csv: string): PoolState {
   })
   const importedPot = snapshots.length > 0 ? snapshots[snapshots.length - 1].potCents : 0
 
-  return classifyWeeks({
+  return withSheetStakes(classifyWeeks({
     settings: { ...DEFAULT_SETTINGS },
     players,
     weeks,
@@ -248,5 +315,5 @@ export function importSpreadsheet(csv: string): PoolState {
       },
     ],
     snapshots,
-  })
+  }), csv)
 }

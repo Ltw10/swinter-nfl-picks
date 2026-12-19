@@ -193,7 +193,9 @@ export function SettlePanel({ week }: { week: Week }) {
       <div className="card-section">
         <h2>Bet slip</h2>
         <p className="tiny">
-          Suggested stake is {formatUsd(suggested)} from {formatUsd(bankroll)} before this week&apos;s posted money.
+          {week.ledgerMode === 'sheet' && week.settledStakeCents != null
+            ? `Stake from the spreadsheet is ${formatUsd(week.settledStakeCents)}.`
+            : `Suggested stake is ${formatUsd(suggested)} from ${formatUsd(bankroll)} before this week's posted money.`}
           {estimate != null && ` Estimated parlay price ${formatAmerican(decimalToAmerican(estimate))}, before FanDuel reprices same-game legs.`}
           {week.settledOdds != null && ` Saved parlay odds ${formatAmerican(week.settledOdds)}.`}
         </p>

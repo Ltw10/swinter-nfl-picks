@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { MakePick } from '../components/MakePick'
 import { PickEditor } from '../components/PickEditor'
 import type { OddsGame, PickSeed } from '../domain/oddsOffers'
 import { SettlePanel } from '../components/SettlePanel'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
-import { formatAmerican } from '../domain/odds'
-import { canPlayerPick, currentWeek, isCommissioner, stakeBpsFor } from '../domain/rules'
+import { formatAmerican, payoutCentsFor } from '../domain/odds'
+import { canPlayerPick, currentWeek, isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
 import { markForPick } from '../domain/marks'
 import { formatResult, type Pick } from '../domain/types'
 import { Mark } from '../components/Mark'
@@ -38,7 +38,6 @@ function when(iso: string | null): string {
 
 export function WeekPage() {
   const { weekId } = useParams()
-  const navigate = useNavigate()
   const { state, dispatch, actor } = usePool()
   const week = state.weeks.find((item) => item.id === weekId)
   const [chosenId, setChosenId] = useState<string | null>(actor.id)
@@ -116,20 +115,51 @@ export function WeekPage() {
   }
 
   const pot = potCents(state.ledger)
-  const stake = stakeCents(pot, stakeBpsFor(week, state.settings))
+  const stake = week.settledStakeCents ?? (week.status === 'settled' ? null : stakeCents(pot, stakeBpsFor(week, state.settings)))
+  const winningTotal = week.settledOdds != null && stake != null ? payoutCentsFor(stake, week.settledOdds) : null
+  const ticketPlayers = state.players.filter((player) => {
+    if (!player.active) return false
+    if (week.type === 'official') return true
+    return Boolean(week.eligiblePlayerIds?.includes(player.id) || state.picks.some((pick) => pick.weekId === week.id && pick.playerId === player.id))
+  })
+  const derivedTicket = ticketFromResults(ticketPlayers.map((player) => pickFor(state, week.id, player.id)?.result ?? 'pending'))
+  const ticket = week.settledTicketStatus ?? (derivedTicket === 'pending' ? null : derivedTicket)
+  const winningClass = ticket === 'won' ? 'pos' : ticket === 'lost' ? 'neg' : undefined
   const ownBlock = canPlayerPick(state, actor.id, week, actor.id)
   const monday = state.weeks.find((item) => item.parentWeekId === week.id && item.mondayRule)
+  const orderedWeeks = [...state.weeks].sort((a, b) => a.sortOrder - b.sortOrder)
+  const weekIndex = orderedWeeks.findIndex((item) => item.id === week.id)
+  const previousWeek = weekIndex > 0 ? orderedWeeks[weekIndex - 1] : undefined
+  const nextWeek = weekIndex >= 0 ? orderedWeeks[weekIndex + 1] : undefined
 
   return (
     <>
-      <button className="btn" type="button" onClick={() => navigate('/')}>
-        Back
-      </button>
+      <div className="week-switch">
+        {previousWeek ? (
+          <Link className="btn" to={`/week/${previousWeek.id}`}>
+            Previous week
+          </Link>
+        ) : (
+          <button className="btn" type="button" disabled>
+            Previous week
+          </button>
+        )}
+        <h1>{week.label}</h1>
+        {nextWeek ? (
+          <Link className="btn" to={`/week/${nextWeek.id}`}>
+            Next week
+          </Link>
+        ) : (
+          <button className="btn" type="button" disabled>
+            Next week
+          </button>
+        )}
+      </div>
       <div className="spread">
         <div>
-          <h1>{week.label}</h1>
           <p className="lede">
-            <span className={`pill ${week.status}`}>{week.status === 'locked' ? 'Locked' : week.status}</span> Lock {when(week.locksAt)}.
+            <span className={`pill ${week.status}`}>{week.status === 'locked' ? 'Locked' : week.status}</span>
+            {week.locksAt ? ` Lock ${when(week.locksAt)}.` : null}
           </p>
           {lockNote && <p className="note">{lockNote}</p>}
         </div>
@@ -169,8 +199,20 @@ export function WeekPage() {
       <div className="metrics">
         <div className="metric">
           <span>{week.type === 'special' ? 'Special stake' : 'Weekly stake'}</span>
-          <b>{formatUsd(stake)}</b>
+          <b>{stake == null ? '—' : formatUsd(stake)}</b>
         </div>
+        {week.settledOdds != null && (
+          <div className="metric">
+            <span>Parlay odds</span>
+            <b>{formatAmerican(week.settledOdds)}</b>
+          </div>
+        )}
+        {winningTotal != null && (
+          <div className="metric">
+            <span>Winning total</span>
+            <b className={winningClass}>{formatUsd(winningTotal)}</b>
+          </div>
+        )}
       </div>
       {week.status === 'open' && week.locksAt && new Date(week.locksAt).getTime() < Date.now() && (
         <p className="note">The planned lock time has passed. Picks stay open until a commissioner locks them.</p>

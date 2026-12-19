@@ -86,15 +86,14 @@ export function BoardPage() {
 
   useLayoutEffect(() => {
     const wrap = boardScroll.current
-    if (!wrap) return
-    const column = current ? wrap.querySelector(`[data-week="${current.id}"]`) : null
-    if (!(column instanceof HTMLElement)) {
-      wrap.scrollLeft = wrap.scrollWidth - wrap.clientWidth
-      return
-    }
-    const sticky = wrap.querySelector('.board th:first-child')
-    const stickyWidth = sticky instanceof HTMLElement ? sticky.getBoundingClientRect().width : 0
-    wrap.scrollLeft += column.getBoundingClientRect().left - wrap.getBoundingClientRect().left - stickyWidth
+    if (!wrap || !current) return
+    const column = wrap.querySelector(`[data-week="${CSS.escape(current.id)}"]`)
+    if (!(column instanceof HTMLElement)) return
+    const wrapRight = wrap.getBoundingClientRect().right
+    const columnRight = column.getBoundingClientRect().right
+    const next = wrap.scrollLeft + columnRight - wrapRight
+    const max = wrap.scrollWidth - wrap.clientWidth
+    wrap.scrollLeft = Math.max(0, Math.min(max, next))
   }, [current?.id, weeks.length])
 
   return (

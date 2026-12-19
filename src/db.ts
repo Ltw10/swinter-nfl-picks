@@ -1,4 +1,5 @@
-import { espnWeekFromLabel } from './domain/importSpreadsheet'
+import { espnWeekFromLabel, withSheetStakes } from './domain/importSpreadsheet'
+import sheetCsv from '../Swinter Picks Pool 2026 - Sheet1.csv?raw'
 import { withKnownAthlete } from './domain/knownAthletes'
 import { classifyWeeks } from './domain/rules'
 import type { SeasonProduction } from './domain/playerStats'
@@ -156,7 +157,7 @@ export async function loadPool(): Promise<PoolState> {
   }
   const season = seasons.data as SeasonRow | null
   if (!season) throw new Error('The pool is not in the database yet.')
-  return classifyWeeks({
+  return withSheetStakes(classifyWeeks({
     settings: {
       seasonName: season.name,
       buyInCents: season.buy_in_cents,
@@ -198,7 +199,7 @@ export async function loadPool(): Promise<PoolState> {
       potCents: row.pot_cents,
       kind: row.kind,
     })),
-  })
+  }), sheetCsv)
 }
 
 export async function savePool(state: PoolState): Promise<void> {

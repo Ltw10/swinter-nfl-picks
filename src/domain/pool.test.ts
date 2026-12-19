@@ -60,6 +60,27 @@ describe('spreadsheet import', () => {
     expect(playerNetCents(1168, 1000, 500, 9)).toBe(-4332)
   })
 
+  it('sets each settled week stake from that week of the spreadsheet', () => {
+    const opening = state.weeks.find((week) => week.label === 'Opening Day')
+    const monday = state.weeks.find((week) => week.label === 'Week 2: MNF Special')
+    const thanksgiving = state.weeks.find((week) => /thank/i.test(week.label))
+    const week7 = state.weeks.find((week) => week.label === 'Week 7')
+    const week14 = state.weeks.find((week) => week.label === 'Week 14')
+    const week15 = state.weeks.find((week) => week.label === 'Week 15')
+    expect(opening?.settledStakeCents).toBe(1200)
+    expect(opening?.stakeBps).toBe(1500)
+    expect(monday?.settledStakeCents).toBe(291)
+    expect(monday?.stakeBps).toBe(300)
+    expect(thanksgiving?.settledStakeCents).toBe(1747)
+    expect(thanksgiving?.stakeBps).toBe(1545)
+    expect(week7?.settledStakeCents).toBe(1289)
+    expect(week7?.stakeBps).toBe(1500)
+    expect(week14?.settledStakeCents).toBe(1616)
+    expect(week14?.stakeBps).toBe(1545)
+    expect(week15?.settledStakeCents).toBeNull()
+    expect(week15?.stakeBps).toBeNull()
+  })
+
   it('treats Monday columns and subset slates as specials, and Thanksgiving as an official week', () => {
     const week2 = state.weeks.find((week) => week.label === 'Week 2')
     const week10 = state.weeks.find((week) => week.label === 'Week 10')

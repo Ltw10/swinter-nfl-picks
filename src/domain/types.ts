@@ -63,7 +63,7 @@ export interface Week {
   /** Set when this special was created by the Monday rule, so regrading can open or close it. */
   mondayRule: boolean
   espnWeek: number | null
-  /** Extra-slate stake in basis points. Null means the week uses the season weekly or Monday percent. */
+  /** Stake percent for this week, in basis points. Null means the season weekly or Monday percent. */
   stakeBps: number | null
   settledStakeCents: number | null
   settledMissFeeCents: number | null
