@@ -372,7 +372,8 @@ export function WeekPage() {
               const pick = state.picks.find((item) => item.weekId === week.id && item.playerId === player.id)
               const eligible = !week.eligiblePlayerIds || week.eligiblePlayerIds.includes(player.id)
               const canEdit = canPlayerPick(state, actor.id, week, player.id) == null
-              const resultClass = pick?.result === 'hit' ? 'row-hit' : pick?.result === 'miss' ? 'row-miss' : ''
+              const resultClass =
+                pick?.result === 'hit' ? 'row-hit' : pick?.result === 'miss' ? 'row-miss' : !pick || pick.result === 'pending' ? 'row-pending' : ''
               return (
                 <tr key={player.id} className={[chosenId === player.id ? 'is-selected' : '', resultClass].filter(Boolean).join(' ') || undefined}>
                   <td>
