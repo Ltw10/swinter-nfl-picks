@@ -161,6 +161,8 @@ h2 { font-weight: 700; font-size: 22px; margin: 0 0 12px; letter-spacing: -0.02e
   margin-bottom: 12px;
 }
 .week-switch h1 { margin: 0; text-align: center; min-width: 0; }
+.week-title { min-width: 0; text-align: center; }
+.week-date { margin: 4px 0 0; color: var(--muted); font-size: 14px; font-weight: 600; }
 .week-switch .btn { white-space: nowrap; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .grid-2 { display: grid; grid-template-columns: 1.3fr 0.7fr; gap: 20px; align-items: start; }
@@ -383,6 +385,7 @@ details summary { cursor: pointer; margin: 12px 0; }
   h1 { font-size: 28px; }
   .week-switch { gap: 8px; }
   .week-switch h1 { font-size: 20px; line-height: 1.15; }
+  .week-date { font-size: 12px; }
   .week-switch .btn { padding: 8px 10px; font-size: 13px; }
   .auth-card h1 { font-size: 26px; }
   .grid-2, .person, .stat-lists { grid-template-columns: 1fr; }

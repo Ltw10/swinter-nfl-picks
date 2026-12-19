@@ -7,6 +7,7 @@ import { SettlePanel } from '../components/SettlePanel'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican, payoutCentsFor } from '../domain/odds'
 import { canPlayerPick, currentWeek, isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
+import { dateLabelForWeek, formatSlateDates, isNumberedWeek, isOpeningDay, knownOpener, knownSunday } from '../domain/weekDates'
 import { markForPick } from '../domain/marks'
 import { formatResult, type Pick } from '../domain/types'
 import { Mark } from '../components/Mark'
@@ -24,18 +25,6 @@ function PickFace({ pick }: { pick: Pick | undefined }) {
   )
 }
 
-function when(iso: string | null): string {
-  if (!iso) return 'No lock time'
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  }).format(new Date(iso))
-}
-
 export function WeekPage() {
   const { weekId } = useParams()
   const { state, dispatch, actor } = usePool()
@@ -47,6 +36,7 @@ export function WeekPage() {
   const [pickedGame, setPickedGame] = useState<OddsGame | null>(null)
   const [locking, setLocking] = useState(false)
   const [lockNote, setLockNote] = useState<string | null>(null)
+  const [slateDate, setSlateDate] = useState<string | null>(null)
   const lockingRef = useRef(false)
   const commissioner = isCommissioner(state, actor.id)
 
@@ -87,6 +77,25 @@ export function WeekPage() {
     setSeed(null)
     setPickedGame(null)
   }, [weekId, actor.id])
+
+  useEffect(() => {
+    if (!week) {
+      setSlateDate(null)
+      return
+    }
+    const seasonYear = Number(state.settings.seasonName) || 2026
+    const sunday = isNumberedWeek(week.label) ? knownSunday(seasonYear, week.espnWeek) : null
+    const opener = isOpeningDay(week.label) ? knownOpener(seasonYear) : null
+    const initial = sunday ?? opener
+    setSlateDate(initial ? formatSlateDates([initial]) : null)
+    let alive = true
+    void dateLabelForWeek(week, state.picks, seasonYear).then((label) => {
+      if (alive) setSlateDate(label)
+    })
+    return () => {
+      alive = false
+    }
+  }, [week, state.picks, state.settings.seasonName])
 
   useEffect(() => {
     if (!modal) return
@@ -144,7 +153,10 @@ export function WeekPage() {
             Previous week
           </button>
         )}
-        <h1>{week.label}</h1>
+        <div className="week-title">
+          <h1>{week.label}</h1>
+          {slateDate && <p className="week-date">{slateDate}</p>}
+        </div>
         {nextWeek ? (
           <Link className="btn" to={`/week/${nextWeek.id}`}>
             Next week
@@ -159,7 +171,6 @@ export function WeekPage() {
         <div>
           <p className="lede">
             <span className={`pill ${week.status}`}>{week.status === 'locked' ? 'Locked' : week.status}</span>
-            {week.locksAt ? ` Lock ${when(week.locksAt)}.` : null}
           </p>
           {lockNote && <p className="note">{lockNote}</p>}
         </div>
@@ -214,9 +225,6 @@ export function WeekPage() {
           </div>
         )}
       </div>
-      {week.status === 'open' && week.locksAt && new Date(week.locksAt).getTime() < Date.now() && (
-        <p className="note">The planned lock time has passed. Picks stay open until a commissioner locks them.</p>
-      )}
       {monday && (
         <p className="note">
           Monday is {monday.status}.{' '}
