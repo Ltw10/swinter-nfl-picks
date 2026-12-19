@@ -1,4 +1,5 @@
 import { parseDollarsCell } from './money'
+import { classifyWeeks, isAddedSlateLabel, isMondaySpecialLabel } from './rules'
 import type { Pick, Player, PoolState, Settings, Week } from './types'
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -72,13 +73,14 @@ function uniqueId(base: string, used: Set<string>): string {
   return next
 }
 
-function isSpecialLabel(label: string): boolean {
-  return /mnf|tnf|special/i.test(label)
-}
-
-function espnWeekFromLabel(label: string): number | null {
-  const match = label.match(/^Week\s+(\d+)$/i)
-  return match ? Number(match[1]) : null
+/** Opening Day is the Week 1 opener. Thanksgiving is a separate slate inside ESPN week 12. */
+export function espnWeekFromLabel(label: string): number | null {
+  const text = label.trim()
+  const match = text.match(/^Week\s+(\d+)$/i)
+  if (match) return Number(match[1])
+  if (/^opening day$/i.test(text)) return 1
+  if (/thank/i.test(text)) return 12
+  return null
 }
 
 function rowLabel(row: string[]): string {
@@ -137,7 +139,9 @@ export function importSpreadsheet(csv: string): PoolState {
   let lastOfficial: Week | null = null
   headers.forEach((label, index) => {
     if (!label) return
-    const type = isSpecialLabel(label) ? 'special' : 'official'
+    const monday = isMondaySpecialLabel(label)
+    const added = isAddedSlateLabel(label)
+    const type = monday ? 'special' : 'official'
     const week: Week = {
       id: `week-${index}-${slug(label)}`,
       label,
@@ -146,10 +150,10 @@ export function importSpreadsheet(csv: string): PoolState {
       ledgerMode: 'sheet',
       sortOrder: index,
       locksAt: null,
-      parentWeekId: type === 'special' ? lastOfficial?.id ?? null : null,
+      parentWeekId: monday || added ? lastOfficial?.id ?? null : null,
       eligiblePlayerIds: null,
       mondayRule: false,
-      espnWeek: type === 'special' ? lastOfficial?.espnWeek ?? null : espnWeekFromLabel(label),
+      espnWeek: monday || added ? lastOfficial?.espnWeek ?? espnWeekFromLabel(label) : espnWeekFromLabel(label),
       stakeBps: null,
       settledStakeCents: null,
       settledMissFeeCents: null,
@@ -158,7 +162,7 @@ export function importSpreadsheet(csv: string): PoolState {
       settledOdds: null,
     }
     weeks.push(week)
-    if (type === 'official') lastOfficial = week
+    if (!monday) lastOfficial = week
   })
 
   const picks: Pick[] = []
@@ -225,7 +229,7 @@ export function importSpreadsheet(csv: string): PoolState {
   })
   const importedPot = snapshots.length > 0 ? snapshots[snapshots.length - 1].potCents : 0
 
-  return {
+  return classifyWeeks({
     settings: { ...DEFAULT_SETTINGS },
     players,
     weeks,
@@ -244,5 +248,5 @@ export function importSpreadsheet(csv: string): PoolState {
       },
     ],
     snapshots,
-  }
+  })
 }

@@ -1,4 +1,7 @@
+import { espnWeekFromLabel } from './domain/importSpreadsheet'
 import { withKnownAthlete } from './domain/knownAthletes'
+import { classifyWeeks } from './domain/rules'
+import type { SeasonProduction } from './domain/playerStats'
 import type { LedgerEntry, Pick, Player, PoolState, PotSnapshot, Week } from './domain/types'
 import { supabase } from './supabase'
 
@@ -101,7 +104,7 @@ function weekFromRow(row: WeekRow): Week {
     parentWeekId: row.parent_week_id,
     eligiblePlayerIds: row.eligible_player_ids,
     mondayRule: row.monday_rule,
-    espnWeek: row.espn_week,
+    espnWeek: row.espn_week ?? espnWeekFromLabel(row.label),
     stakeBps: row.stake_bps,
     settledStakeCents: row.settled_stake_cents,
     settledMissFeeCents: row.settled_miss_fee_cents,
@@ -153,7 +156,7 @@ export async function loadPool(): Promise<PoolState> {
   }
   const season = seasons.data as SeasonRow | null
   if (!season) throw new Error('The pool is not in the database yet.')
-  return {
+  return classifyWeeks({
     settings: {
       seasonName: season.name,
       buyInCents: season.buy_in_cents,
@@ -195,12 +198,51 @@ export async function loadPool(): Promise<PoolState> {
       potCents: row.pot_cents,
       kind: row.kind,
     })),
-  }
+  })
 }
 
 export async function savePool(state: PoolState): Promise<void> {
   const { error } = await supabase.rpc('replace_pool', { payload: toPayload(state) })
   if (error) throw error
+}
+
+export async function loadSeasonStats(year: number): Promise<{ production: Record<string, SeasonProduction>; fetchedAt: string | null }> {
+  const { data, error } = await supabase.from('player_season_stats').select('athlete_id, games, yards, fetched_at').eq('season_year', year)
+  if (error) throw error
+  const production: Record<string, SeasonProduction> = {}
+  let fetchedAt: string | null = null
+  for (const row of data ?? []) {
+    const games = Number(row.games)
+    const yards = Number(row.yards)
+    if (!row.athlete_id || games <= 0) continue
+    production[row.athlete_id] = { games, yards, yardsPerGame: yards / games }
+    if (!fetchedAt || row.fetched_at > fetchedAt) fetchedAt = row.fetched_at
+  }
+  return { production, fetchedAt }
+}
+
+export async function loadLegActuals(): Promise<Record<string, number>> {
+  const { data, error } = await supabase.from('leg_actuals').select('pick_id, actual')
+  if (error) throw error
+  const actuals: Record<string, number> = {}
+  for (const row of data ?? []) {
+    const actual = Number(row.actual)
+    if (row.pick_id && Number.isFinite(actual)) actuals[row.pick_id] = actual
+  }
+  return actuals
+}
+
+export async function saveRefreshedStats(
+  seasonYear: number,
+  seasonRows: { athlete_id: string; games: number; yards: number }[],
+  actualRows: { pick_id: string; actual: number }[],
+): Promise<void> {
+  const { error } = await supabase.rpc('save_refreshed_stats', {
+    season_year: seasonYear,
+    season_rows: seasonRows,
+    actual_rows: actualRows,
+  })
+  if (error) throw new Error(error.message)
 }
 
 export async function saveOwnPick(pick: Pick): Promise<void> {

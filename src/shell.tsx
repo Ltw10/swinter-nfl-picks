@@ -9,7 +9,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const links = [
     ['/', 'Board'],
     ['/standings', 'Standings'],
-    ['/pot', 'Pot'],
+    ['/stats', 'Stats'],
     ...(isCommissioner(state, actor.id) ? [['/users', 'Users']] : []),
     ['/settings', 'Settings'],
   ] as const

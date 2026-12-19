@@ -1,6 +1,6 @@
-import { HashRouter, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { BoardPage } from './pages/BoardPage'
-import { PotPage } from './pages/PotPage'
+import { StatsPage } from './pages/StatsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/UsersPage'
 import { StandingsPage } from './pages/StandingsPage'
@@ -17,7 +17,8 @@ export function App() {
             <Route path="/" element={<BoardPage />} />
             <Route path="/week/:weekId" element={<WeekPage />} />
             <Route path="/standings" element={<StandingsPage />} />
-            <Route path="/pot" element={<PotPage />} />
+            <Route path="/stats" element={<StatsPage />} />
+            <Route path="/pot" element={<Navigate to="/stats" replace />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>

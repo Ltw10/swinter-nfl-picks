@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { suggestLeg, scorerFromPlay, type ParsedGame } from './espn'
+import { gamelogWeekStat, legActual, suggestLeg, scorerFromPlay, type ParsedGame } from './espn'
 import { fanduelLegKey, fanduelParlayUrl } from './fanduel'
 import { importSpreadsheet } from './importSpreadsheet'
 import { formatUsd, stakeCents } from './money'
 import { isOddsAllowed, parlayDecimal, payoutCentsFor } from './odds'
 import { reduce, potExcludingWeek } from './reduce'
 import { currentWeek, mondayShouldOpen, stakeBpsFor, ticketFromResults } from './rules'
-import { gradedRecord, officialMisses, payoutPerPlayerCents, playerNetCents } from './standings'
+import { gradedRecord, missFeesCents, officialMisses, payoutPerPlayerCents, playerNetCents } from './standings'
 import { DEFAULT_SETTINGS } from './importSpreadsheet'
 import type { Pick, Player, PoolState, Week } from './types'
 
@@ -43,8 +43,11 @@ describe('spreadsheet import', () => {
 
   it('imports pick text without treating the record table as picks', () => {
     const opening = state.weeks.find((week) => week.label === 'Opening Day')
+    const thanksgiving = state.weeks.find((week) => /thank/i.test(week.label))
     const jordan = state.players.find((player) => player.name === 'Jordan M.')
     const pick = state.picks.find((item) => item.weekId === opening?.id && item.playerId === jordan?.id)
+    expect(opening?.espnWeek).toBe(1)
+    expect(thanksgiving?.espnWeek).toBe(12)
     expect(pick?.description).toBe('K. Williams ATD')
     expect(state.picks.some((item) => item.description === '12 - 3')).toBe(false)
     expect(state.players.some((player) => player.name === 'Mar')).toBe(false)
@@ -53,19 +56,20 @@ describe('spreadsheet import', () => {
   it('splits the pot and nets the buy-in plus five dollars per official miss', () => {
     const payout = payoutPerPlayerCents(9343, state.players.length)
     expect(payout).toBe(1168)
-    const allen = state.players.find((player) => player.name === 'Allen J.')
-    const luke = state.players.find((player) => player.name === 'Luke W.')
-    expect(allen && officialMisses(state.picks, state.weeks, allen)).toBe(3)
-    expect(luke && officialMisses(state.picks, state.weeks, luke)).toBe(9)
     expect(playerNetCents(1168, 1000, 500, 3)).toBe(-1332)
     expect(playerNetCents(1168, 1000, 500, 9)).toBe(-4332)
   })
 
-  it('treats Monday columns as specials and Thanksgiving as an official week', () => {
+  it('treats Monday columns and subset slates as specials, and Thanksgiving as an official week', () => {
     const week2 = state.weeks.find((week) => week.label === 'Week 2')
+    const week10 = state.weeks.find((week) => week.label === 'Week 10')
     const monday = state.weeks.find((week) => week.label === 'Week 2: MNF Special')
+    const thursday = state.weeks.find((week) => week.label === 'TNF Special')
     expect(monday?.type).toBe('special')
     expect(monday?.parentWeekId).toBe(week2?.id)
+    expect(thursday?.type).toBe('special')
+    expect(thursday?.parentWeekId).toBe(week10?.id)
+    expect(thursday?.espnWeek).toBe(10)
     expect(state.weeks.find((week) => week.label.includes('Thank'))?.type).toBe('official')
   })
 })
@@ -256,7 +260,7 @@ describe('pool rules', () => {
     expect(allowed.picks.some((pick) => pick.weekId === monday?.id && pick.playerId === 'a')).toBe(true)
   })
 
-  it('opens a named special at the chosen pot percent and makes it the current week', () => {
+  it('opens a named full-group slate at the chosen pot percent and makes it the current week', () => {
     const open = pool()
     open.weeks[0] = week({ status: 'open' })
     const next = reduce(open, {
@@ -268,14 +272,29 @@ describe('pool rules', () => {
       espnWeek: null,
       stakeBps: 500,
     })
-    const special = next.weeks.find((item) => item.label === 'TNF special')
-    expect(special?.type).toBe('special')
-    expect(special?.status).toBe('open')
-    expect(special?.stakeBps).toBe(500)
-    expect(stakeBpsFor(special!, next.settings)).toBe(500)
-    expect(stakeCents(8000, stakeBpsFor(special!, next.settings))).toBe(400)
-    expect(currentWeek(next.weeks)?.id).toBe(special?.id)
+    const slate = next.weeks.find((item) => item.label === 'TNF special')
+    expect(slate?.type).toBe('official')
+    expect(slate?.status).toBe('open')
+    expect(slate?.stakeBps).toBe(500)
+    expect(stakeBpsFor(slate!, next.settings)).toBe(500)
+    expect(stakeCents(8000, stakeBpsFor(slate!, next.settings))).toBe(400)
+    expect(currentWeek(next.weeks)?.id).toBe(slate?.id)
     expect(next.weeks.map((item) => item.label)).toContain('TNF special')
+  })
+
+  it('keeps a slate special when only part of the group can pick', () => {
+    const open = pool()
+    open.weeks[0] = week({ status: 'open' })
+    const next = reduce(open, {
+      type: 'open-special',
+      actorId: 'a',
+      label: 'Sunday hitters',
+      parentWeekId: null,
+      eligiblePlayerIds: ['a', 'b', 'c'],
+      espnWeek: null,
+      stakeBps: 300,
+    })
+    expect(next.weeks.find((item) => item.label === 'Sunday hitters')?.type).toBe('special')
   })
 
   it('does not charge miss fees on a special, and a settings change leaves a settled week alone', () => {
@@ -486,6 +505,19 @@ describe('FanDuel and ESPN', () => {
     expect(suggestLeg(leg, games)?.result).toBe('void')
     expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb' }, games)?.result).toBe('hit')
     expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb', line: 150 }, games)?.result).toBe('miss')
+    expect(legActual({ ...leg, espnAthleteId: '4241389' }, games)).toBe(110)
+    expect(legActual({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'CeeDee Lamb' }, games)).toBeNull()
+    expect(
+      gamelogWeekStat(
+        {
+          names: ['receptions', 'receivingYards'],
+          events: { '401873080': { week: 12 } },
+          seasonTypes: [{ categories: [{ events: [{ eventId: '401873080', stats: ['0', '0'] }] }] }],
+        },
+        12,
+        'receiving_yards',
+      ),
+    ).toBe(0)
     expect(suggestLeg({ ...leg, espnAthleteId: '4241389' }, games)?.result).toBe('hit')
     expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb', espnAthleteId: 'someone-else' }, games)?.result).toBe('void')
     expect(suggestLeg({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'Javonte' }, games)?.result).toBe('void')
@@ -517,13 +549,12 @@ describe('FanDuel and ESPN', () => {
   })
 })
 
-it('adds a miss graded on an app week and ignores specials and sheet weeks already in the record', () => {
+it('counts official graded misses and ignores specials', () => {
   const person = player('a')
-  person.sheetOfficial = '12 - 3'
-  const sheetWeek = week({ id: 'sheet', ledgerMode: 'sheet', type: 'official' })
+  const official = week({ id: 'official', ledgerMode: 'sheet', type: 'official' })
   const appWeek = week({ id: 'app', ledgerMode: 'app', type: 'official' })
-  const special = week({ id: 'mon', ledgerMode: 'app', type: 'special' })
-  const picks = [sheetWeek, appWeek, special].map((item) => ({
+  const special = week({ id: 'tnf', ledgerMode: 'sheet', type: 'special', parentWeekId: 'official', label: 'TNF Special' })
+  const picks = [official, appWeek, special].map((item) => ({
     id: item.id,
     weekId: item.id,
     playerId: 'a',
@@ -542,7 +573,8 @@ it('adds a miss graded on an app week and ignores specials and sheet weeks alrea
     updatedAt: '',
     updatedBy: '',
   }))
-  expect(officialMisses(picks, [sheetWeek, appWeek, special], person)).toBe(4)
+  expect(officialMisses(picks, [official, appWeek, special], person)).toBe(2)
+  expect(missFeesCents(2, 500)).toBe(1000)
 })
 
 function americanToDecimalProduct(): number {

@@ -1,6 +1,5 @@
 import type { Action, GradeInput, LedgerEntry, Pick, PoolState, Week } from './types'
-import { hitters, isCommissioner, mondayShouldOpen, pickBlockReason, pickFor, weekById } from './rules'
-import { activePlayers } from './rules'
+import { activePlayers, classifiedWeekType, classifyWeeks, hitters, isCommissioner, mondayShouldOpen, pickBlockReason, pickFor, weekById } from './rules'
 
 function withPick(state: PoolState, pick: Pick): PoolState {
   const picks = state.picks.filter((existing) => existing.id !== pick.id)
@@ -138,6 +137,10 @@ function countCommissioners(state: PoolState, nextValue: { id: string; isCommiss
 }
 
 export function reduce(state: PoolState, action: Action): PoolState {
+  return classifyWeeks(applyAction(state, action))
+}
+
+function applyAction(state: PoolState, action: Action): PoolState {
   switch (action.type) {
     case 'replace':
       return action.state
@@ -250,7 +253,11 @@ export function reduce(state: PoolState, action: Action): PoolState {
       const week: Week = {
         id: `special-${slugSafe(label)}-${sort}`,
         label,
-        type: 'special',
+        type: classifiedWeekType(
+          { label, status: 'open', mondayRule: false, eligiblePlayerIds: action.eligiblePlayerIds },
+          activePlayers(state).length,
+          0,
+        ),
         status: 'open',
         ledgerMode: 'app',
         sortOrder: sort,

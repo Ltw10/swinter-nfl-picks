@@ -32,8 +32,8 @@ export function UsersPage() {
             <tr>
               <th>Name</th>
               <th>Email</th>
-              <th>Admin</th>
-              <th></th>
+              <th className="admin-col">Admin</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -135,10 +135,14 @@ function UserRow({ player, onMessage }: { player: Player; onMessage: (message: s
           aria-label={`${player.name} email`}
         />
       </td>
-      <td>
+      <td className="admin-col">
         <label className="check">
-          <input type="checkbox" checked={admin} onChange={(event) => setAdmin(event.target.checked)} />
-          Admin
+          <input
+            type="checkbox"
+            checked={admin}
+            onChange={(event) => setAdmin(event.target.checked)}
+            aria-label={`${player.name} admin`}
+          />
         </label>
       </td>
       <td>

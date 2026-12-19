@@ -74,6 +74,19 @@ function compare(value: number, line: number, side: Side): LegResult {
   return 'push'
 }
 
+/** Box-score number for a yard, reception, or touchdown leg. Null when the player or stat is missing. */
+export function legActual(pick: Pick, games: ParsedGame[]): number | null {
+  if (!pick.statKey || pick.statKey === 'moneyline' || pick.statKey === 'spread' || pick.statKey === 'total' || pick.statKey === 'anytime_td') {
+    return null
+  }
+  if (!pick.subjectName && !pick.espnAthleteId) return null
+  const completed = games.filter((game) => game.completed)
+  const players = completed.flatMap((game) => game.players)
+  const matches = findPlayers(pick, players)
+  if (matches.length !== 1) return null
+  return readStat(matches[0], pick.statKey)
+}
+
 export function suggestLeg(pick: Pick, games: ParsedGame[]): GradeSuggestion | null {
   if (!pick.statKey || pick.statKey === 'moneyline' || pick.statKey === 'spread' || pick.statKey === 'total') return null
   if (!pick.subjectName && !pick.espnAthleteId) return null
@@ -220,6 +233,45 @@ export function parseScoreboard(data: unknown): { id: string; completed: boolean
     const completed = status?.completed === true || status?.state === 'post'
     return id ? [{ id, completed }] : []
   })
+}
+
+function gamelogNumber(stats: unknown[], names: string[], name: string): number | null {
+  const index = names.indexOf(name)
+  if (index < 0) return null
+  return num(stats[index])
+}
+
+/** One week's stat from an ESPN athlete gamelog. Null when that week is missing. */
+export function gamelogWeekStat(data: unknown, week: number, stat: StatKey): number | null {
+  const root = asRecord(data)
+  if (!root) return null
+  const names = asArray(root.names).filter((name): name is string => typeof name === 'string')
+  const events = asRecord(root.events) ?? {}
+  let stats: unknown[] | null = null
+  for (const seasonType of asArray(root.seasonTypes)) {
+    for (const category of asArray(asRecord(seasonType)?.categories)) {
+      for (const event of asArray(asRecord(category)?.events)) {
+        const row = asRecord(event)
+        const eventId = row?.eventId
+        const meta = asRecord(events[String(eventId)])
+        const eventWeek = typeof meta?.week === 'number' ? meta.week : Number(meta?.week)
+        if (eventWeek === week) stats = asArray(row?.stats)
+      }
+    }
+  }
+  if (!stats) return null
+  if (stat === 'receiving_yards') return gamelogNumber(stats, names, 'receivingYards')
+  if (stat === 'receptions') return gamelogNumber(stats, names, 'receptions')
+  if (stat === 'rushing_yards') return gamelogNumber(stats, names, 'rushingYards')
+  if (stat === 'passing_yards') return gamelogNumber(stats, names, 'passingYards')
+  if (stat === 'passing_tds') return gamelogNumber(stats, names, 'passingTouchdowns')
+  if (stat === 'rush_rec_yards') {
+    const rushing = gamelogNumber(stats, names, 'rushingYards')
+    const receiving = gamelogNumber(stats, names, 'receivingYards')
+    if (rushing == null && receiving == null) return null
+    return (rushing ?? 0) + (receiving ?? 0)
+  }
+  return null
 }
 
 export async function fetchEspnWeek(year: number, week: number): Promise<ParsedGame[]> {

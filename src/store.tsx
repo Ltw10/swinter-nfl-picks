@@ -1,9 +1,8 @@
 import { createContext, useContext, useEffect, useReducer, useRef, useState, type Dispatch, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import csvText from '../Swinter Picks Pool 2026 - Sheet1.csv?raw'
 import { AuthScreen } from './AuthScreen'
 import { claimSession, loadPool, saveOwnPick, savePool } from './db'
-import { DEFAULT_SETTINGS, importSpreadsheet } from './domain/importSpreadsheet'
+import { DEFAULT_SETTINGS } from './domain/importSpreadsheet'
 import { reduce } from './domain/reduce'
 import type { Action, Player, PoolState } from './domain/types'
 import { supabase } from './supabase'
@@ -21,7 +20,6 @@ interface StoreValue {
   state: PoolState
   dispatch: Dispatch<Action>
   actor: Player
-  reset: () => void
   signOut: () => void
   accountEmail: string | null
   saveError: string | null
@@ -155,12 +153,6 @@ export function PoolProvider({ children }: { children: ReactNode }) {
     state,
     dispatch,
     actor,
-    reset: () => {
-      const imported = importSpreadsheet(csvText)
-      const emails = new Map(stateRef.current.players.map((player) => [player.id, player.email]))
-      imported.players = imported.players.map((player) => ({ ...player, email: emails.get(player.id) || player.email }))
-      dispatch({ type: 'replace', state: imported })
-    },
     signOut,
     accountEmail: session?.user.email ?? null,
     saveError,

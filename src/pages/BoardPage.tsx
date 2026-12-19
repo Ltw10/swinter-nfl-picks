@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PickEditor } from '../components/PickEditor'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
@@ -64,6 +64,7 @@ function PickText({ pick }: { pick: Pick | undefined }) {
 export function BoardPage() {
   const { state, actor } = usePool()
   const [selected, setSelected] = useState<{ weekId: string; playerId: string } | null>(null)
+  const boardScroll = useRef<HTMLDivElement>(null)
   const weeks = [...state.weeks].sort((a, b) => a.sortOrder - b.sortOrder)
   const players = state.players.filter((player) => player.active)
   const pot = potCents(state.ledger)
@@ -82,6 +83,19 @@ export function BoardPage() {
         onDone={() => setSelected(null)}
       />
     ) : null
+
+  useLayoutEffect(() => {
+    const wrap = boardScroll.current
+    if (!wrap) return
+    const column = current ? wrap.querySelector(`[data-week="${current.id}"]`) : null
+    if (!(column instanceof HTMLElement)) {
+      wrap.scrollLeft = wrap.scrollWidth - wrap.clientWidth
+      return
+    }
+    const sticky = wrap.querySelector('.board th:first-child')
+    const stickyWidth = sticky instanceof HTMLElement ? sticky.getBoundingClientRect().width : 0
+    wrap.scrollLeft += column.getBoundingClientRect().left - wrap.getBoundingClientRect().left - stickyWidth
+  }, [current?.id, weeks.length])
 
   return (
     <>
@@ -140,13 +154,13 @@ export function BoardPage() {
       </div>
       )}
       {editor}
-      <div className="table-wrap">
+      <div className="table-wrap" ref={boardScroll}>
         <table className="board">
           <thead>
             <tr>
               <th>Player</th>
               {weeks.map((week) => (
-                <th key={week.id} className={week.status === 'open' ? 'is-open' : undefined}>
+                <th key={week.id} data-week={week.id} className={week.status === 'open' ? 'is-open' : undefined}>
                   <Link to={`/week/${week.id}`}>{week.label}</Link>
                 </th>
               ))}

@@ -1,5 +1,34 @@
-import type { LegResult, Pick, Player, PoolState, Settings, TicketStatus, Week } from './types'
+import type { LegResult, Pick, Player, PoolState, Settings, TicketStatus, Week, WeekType } from './types'
 import { isOddsAllowed } from './odds'
+
+export function isMondaySpecialLabel(label: string): boolean {
+  return /\bmnf\b|monday/i.test(label)
+}
+
+/** Added slates such as TNF Special sit beside a numbered week and reuse that ESPN week. */
+export function isAddedSlateLabel(label: string): boolean {
+  return /tnf|special/i.test(label) && !isMondaySpecialLabel(label)
+}
+
+export function isStandardOfficialLabel(label: string): boolean {
+  const text = label.trim()
+  return /^week\s+\d+$/i.test(text) || /^opening day$/i.test(text) || /thank/i.test(text)
+}
+
+/** A special is a slate where only part of the group picks. Everyone choosing makes a regular week. */
+export function classifiedWeekType(
+  week: { label: string; status: Week['status']; mondayRule: boolean; eligiblePlayerIds: string[] | null },
+  rosterCount: number,
+  pickerCount: number,
+): WeekType {
+  if (week.mondayRule || isMondaySpecialLabel(week.label)) return 'special'
+  if (week.eligiblePlayerIds != null && rosterCount > 0 && week.eligiblePlayerIds.length < rosterCount) return 'special'
+  const closed = week.status === 'locked' || week.status === 'settled'
+  if (!isStandardOfficialLabel(week.label) && closed && pickerCount > 0 && rosterCount > 0 && pickerCount < rosterCount) {
+    return 'special'
+  }
+  return 'official'
+}
 
 export function isCommissioner(state: PoolState, playerId: string): boolean {
   return state.players.some((player) => player.id === playerId && player.isCommissioner && player.active)
@@ -7,6 +36,19 @@ export function isCommissioner(state: PoolState, playerId: string): boolean {
 
 export function activePlayers(state: PoolState): Player[] {
   return state.players.filter((player) => player.active)
+}
+
+export function classifyWeeks(state: PoolState): PoolState {
+  const roster = activePlayers(state).length
+  return {
+    ...state,
+    weeks: state.weeks.map((week) => {
+      const pickers = new Set(
+        state.picks.filter((pick) => pick.weekId === week.id && pick.description.trim()).map((pick) => pick.playerId),
+      ).size
+      return { ...week, type: classifiedWeekType(week, roster, pickers) }
+    }),
+  }
 }
 
 export function weekById(state: PoolState, weekId: string): Week | undefined {

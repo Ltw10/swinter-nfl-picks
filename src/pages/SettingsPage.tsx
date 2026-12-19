@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { saveRefreshedStats } from '../db'
 import { centsToDollarInput, dollarsToCents, formatUsd, potCents } from '../domain/money'
+import { collectRefreshedStats } from '../domain/refreshStats'
 import { isCommissioner } from '../domain/rules'
 import type { Settings } from '../domain/types'
 import { usePool } from '../store'
@@ -9,7 +11,7 @@ function dollars(cents: number): string {
 }
 
 export function SettingsPage() {
-  const { state, dispatch, actor, reset } = usePool()
+  const { state, dispatch, actor } = usePool()
   const commissioner = isCommissioner(state, actor.id)
   const [seasonName, setSeasonName] = useState(state.settings.seasonName)
   const [buyIn, setBuyIn] = useState(dollars(state.settings.buyInCents))
@@ -24,6 +26,7 @@ export function SettingsPage() {
   const [message, setMessage] = useState<string | null>(null)
   const [specialLabel, setSpecialLabel] = useState('')
   const [specialStake, setSpecialStake] = useState(String(state.settings.mondayStakeBps / 100))
+  const [refreshing, setRefreshing] = useState(false)
 
   function saveRules() {
     const buyInCents = dollarsToCents(buyIn)
@@ -72,9 +75,6 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <p className="lede">
-        These are the pool rules. Everyone can read them. An admin can change them and the pot. Players and admin roles are on the Users tab.
-      </p>
       {!commissioner && <p className="note">You are viewing the rules. Only an admin can edit them.</p>}
 
       <section className="card">
@@ -120,30 +120,61 @@ export function SettingsPage() {
         )}
       </section>
 
-      <section className="card">
-        <h2>Pot</h2>
-        <p className="tiny">Current balance {formatUsd(potCents(state.ledger))}. Setting a new amount writes the difference as an adjustment.</p>
-        <div className="fields">
-          <label className="field">
-            Pot ($)
-            <input value={pot} disabled={!commissioner} onChange={(event) => setPot(event.target.value)} />
-          </label>
-          <label className="field">
-            Note
-            <input value={potNote} disabled={!commissioner} onChange={(event) => setPotNote(event.target.value)} placeholder="Why the pot changed" />
-          </label>
-        </div>
-        {commissioner && (
+      {commissioner && (
+        <section className="card">
+          <h2>Pot</h2>
+          <p className="tiny">Current balance {formatUsd(potCents(state.ledger))}. Setting a new amount writes the difference as an adjustment.</p>
+          <div className="fields">
+            <label className="field">
+              Pot ($)
+              <input value={pot} onChange={(event) => setPot(event.target.value)} />
+            </label>
+            <label className="field">
+              Note
+              <input value={potNote} onChange={(event) => setPotNote(event.target.value)} placeholder="Why the pot changed" />
+            </label>
+          </div>
           <button className="btn" type="button" onClick={savePot} style={{ marginTop: 12 }}>
             Set pot
           </button>
-        )}
-      </section>
+        </section>
+      )}
+
+      {commissioner && (
+        <section className="card">
+          <h2>Stats</h2>
+          <p className="tiny">Refresh pulls this season’s player yards and each settled leg’s box score from ESPN. The Stats page reads that saved copy.</p>
+          <button
+            className="btn"
+            type="button"
+            disabled={refreshing}
+            onClick={() => {
+              setRefreshing(true)
+              setMessage('Refreshing stats…')
+              void (async () => {
+                try {
+                  const collected = await collectRefreshedStats(state, setMessage)
+                  await saveRefreshedStats(collected.seasonYear, collected.seasonRows, collected.actualRows)
+                  const missed = collected.missedWeeks.length > 0 ? ` ESPN did not return ${collected.missedWeeks.join(', ')}.` : ''
+                  setMessage(`Saved season stats for ${collected.seasonRows.length} players and box scores for ${collected.actualRows.length} legs.${missed}`)
+                } catch (error) {
+                  const detail = error instanceof Error ? error.message : error && typeof error === 'object' && 'message' in error ? String(error.message) : ''
+                  setMessage(detail || 'Stats did not refresh.')
+                } finally {
+                  setRefreshing(false)
+                }
+              })()
+            }}
+          >
+            {refreshing ? 'Refreshing…' : 'Refresh stats'}
+          </button>
+        </section>
+      )}
 
       {commissioner && (
         <section className="card">
           <h2>Extra slate</h2>
-          <p className="tiny">Use this for a Thursday special or any bet that is not the automatic Monday. It opens to the whole group, adds a board column, and becomes the current week.</p>
+          <p className="tiny">Use this for a Thursday slate or any bet that is not the automatic Monday. If the whole group chooses, it counts as a regular week. If only a subset picks, it is a special. It adds a board column and becomes the current week.</p>
           <form
             className="row end"
             onSubmit={(event) => {
@@ -179,27 +210,12 @@ export function SettingsPage() {
               <input value={specialStake} onChange={(event) => setSpecialStake(event.target.value)} inputMode="decimal" required />
             </label>
             <button className="btn" type="submit">
-              Open special
+              Open slate
             </button>
           </form>
         </section>
       )}
 
-      {commissioner && (
-        <section className="card">
-          <h2>Spreadsheet</h2>
-          <p className="tiny">Reset replaces the shared pool with the spreadsheet import. Sign-ins stay linked to the same players.</p>
-          <button
-            className="btn danger"
-            type="button"
-            onClick={() => {
-              if (window.confirm('Replace the shared pool with the spreadsheet import?')) reset()
-            }}
-          >
-            Reset to the spreadsheet
-          </button>
-        </section>
-      )}
       {message && <p className="note">{message}</p>}
     </>
   )

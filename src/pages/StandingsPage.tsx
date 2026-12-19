@@ -1,5 +1,5 @@
 import { formatUsd, potCents } from '../domain/money'
-import { formatRecord, formatSignedUsd, gradedRecord, missFeesPaid, officialMisses, payoutPerPlayerCents, playerNetCents } from '../domain/standings'
+import { formatRecord, formatSignedUsd, gradedRecord, missFeesCents, officialMisses, payoutPerPlayerCents, playerNetCents } from '../domain/standings'
 import { usePool } from '../store'
 
 export function StandingsPage() {
@@ -17,7 +17,7 @@ export function StandingsPage() {
         official,
         specials,
         hitRate: decided === 0 ? null : official.wins / decided,
-        fees: missFeesPaid(state.ledger, player.id),
+        fees: missFeesCents(misses, state.settings.missFeeCents),
         net: payout == null ? null : playerNetCents(payout, state.settings.buyInCents, state.settings.missFeeCents, misses),
       }
     })
@@ -32,21 +32,16 @@ export function StandingsPage() {
           <b>{payout == null ? '—' : formatUsd(payout)}</b>
         </div>
       </div>
-      <p className="lede">
-        Current payout is the pot divided by the active players. Net is that payout minus the {formatUsd(state.settings.buyInCents)} buy-in and {formatUsd(state.settings.missFeeCents)} for each official miss. Graded here counts only legs marked hit or miss in the app. The sheet column is the record that was already written down.
-      </p>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Player</th>
               <th>Net</th>
-              <th>Graded</th>
-              <th>Specials</th>
+              <th>Official graded</th>
+              <th>Specials graded</th>
               <th>Hit rate</th>
               <th>Miss fees</th>
-              <th>Sheet</th>
-              <th>Sheet specials</th>
             </tr>
           </thead>
           <tbody>
@@ -60,8 +55,6 @@ export function StandingsPage() {
                 <td>{formatRecord(row.specials)}</td>
                 <td>{row.hitRate == null ? '—' : `${Math.round(row.hitRate * 100)}%`}</td>
                 <td className="num">{formatUsd(row.fees)}</td>
-                <td>{row.player.sheetOfficial ?? '—'}</td>
-                <td>{row.player.sheetSpecials ?? '—'}</td>
               </tr>
             ))}
           </tbody>

@@ -245,7 +245,7 @@ export function SettlePanel({ week }: { week: Week }) {
             Edit
           </button>
         </div>
-        {week.type === 'official' && <p className="tiny">A blank official grade is posted as a miss. Specials do not charge the miss fee.</p>}
+        {week.type === 'official' && <p className="tiny">A blank grade on a regular week is posted as a miss. A special, where only part of the group picks, does not charge the miss fee.</p>}
       </div>
       {message && <p className="note">{message}</p>}
       {editing && (

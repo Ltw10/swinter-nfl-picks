@@ -13,10 +13,8 @@ export function gradedRecord(picks: Pick[], weeks: Week[], playerId: string, typ
   return { wins, losses }
 }
 
-export function missFeesPaid(entries: { playerId: string | null; type: string; amountCents: number }[], playerId: string): number {
-  return entries
-    .filter((entry) => entry.playerId === playerId && entry.type === 'miss_fee' && entry.amountCents > 0)
-    .reduce((sum, entry) => sum + entry.amountCents, 0)
+export function missFeesCents(misses: number, missFeeCents: number): number {
+  return misses * missFeeCents
 }
 
 export function formatRecord(record: { wins: number; losses: number }): string {
@@ -29,22 +27,8 @@ export function payoutPerPlayerCents(pot: number, playerCount: number): number |
   return Math.round(pot / playerCount)
 }
 
-/** Losses in a sheet record such as "12 - 3". Specials are not official misses. */
-export function sheetLosses(record: string | null): number {
-  if (!record) return 0
-  const match = record.trim().match(/^(\d+)\s*-\s*(\d+)$/)
-  return match ? Number(match[2]) : 0
-}
-
 export function officialMisses(picks: Pick[], weeks: Week[], player: Player): number {
-  const appWeekIds = new Set(
-    weeks.filter((week) => week.type === 'official' && week.ledgerMode === 'app' && week.status !== 'void').map((week) => week.id),
-  )
-  let appMisses = 0
-  for (const pick of picks) {
-    if (pick.playerId === player.id && appWeekIds.has(pick.weekId) && pick.result === 'miss') appMisses += 1
-  }
-  return sheetLosses(player.sheetOfficial) + appMisses
+  return gradedRecord(picks, weeks, player.id, 'official').losses
 }
 
 export function playerNetCents(payoutCents: number, buyInCents: number, missFeeCents: number, misses: number): number {
