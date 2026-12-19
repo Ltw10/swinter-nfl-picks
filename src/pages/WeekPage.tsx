@@ -1,12 +1,28 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { MakePick } from '../components/MakePick'
 import { PickEditor } from '../components/PickEditor'
+import type { OddsGame, PickSeed } from '../domain/oddsOffers'
 import { SettlePanel } from '../components/SettlePanel'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican } from '../domain/odds'
-import { canPlayerPick, isCommissioner, pickFor, stakeBpsFor } from '../domain/rules'
-import { formatResult } from '../domain/types'
+import { canPlayerPick, currentWeek, isCommissioner, stakeBpsFor } from '../domain/rules'
+import { markForPick } from '../domain/marks'
+import { formatResult, type Pick } from '../domain/types'
+import { Mark } from '../components/Mark'
+import { fanduelLegKey } from '../domain/fanduel'
+import { refreshBetOdds } from '../oddsClient'
 import { usePool } from '../store'
+
+function PickFace({ pick }: { pick: Pick | undefined }) {
+  if (!pick || pick.description === 'No pick') return pick?.description ?? '—'
+  return (
+    <span className="pick-line">
+      <Mark {...markForPick(pick)} />
+      <span>{pick.description}</span>
+    </span>
+  )
+}
 
 function when(iso: string | null): string {
   if (!iso) return 'No lock time'
@@ -22,10 +38,73 @@ function when(iso: string | null): string {
 
 export function WeekPage() {
   const { weekId } = useParams()
+  const navigate = useNavigate()
   const { state, dispatch, actor } = usePool()
   const week = state.weeks.find((item) => item.id === weekId)
-  const [editing, setEditing] = useState<string | null>(null)
+  const [chosenId, setChosenId] = useState<string | null>(actor.id)
+  const [modal, setModal] = useState<null | 'choose' | 'form'>(null)
+  const [editing, setEditing] = useState(false)
+  const [seed, setSeed] = useState<PickSeed | null>(null)
+  const [pickedGame, setPickedGame] = useState<OddsGame | null>(null)
+  const [locking, setLocking] = useState(false)
+  const [lockNote, setLockNote] = useState<string | null>(null)
+  const lockingRef = useRef(false)
   const commissioner = isCommissioner(state, actor.id)
+
+  async function lockPicks() {
+    if (!week || lockingRef.current) return
+    lockingRef.current = true
+    setLocking(true)
+    setLockNote(null)
+    const filed = state.picks.filter((pick) => pick.weekId === week.id && pick.fanduelMarketId && pick.fanduelSelectionId)
+    const odds: { pickId: string; americanOdds: number }[] = []
+    try {
+      const refreshed = await refreshBetOdds(
+        filed.map((pick) => ({ marketId: pick.fanduelMarketId as string, selectionId: pick.fanduelSelectionId as string })),
+      )
+      const priceFor = new Map(refreshed.updates.map((item) => [fanduelLegKey(item.marketId, item.selectionId), item.americanOdds]))
+      for (const pick of filed) {
+        const price = priceFor.get(fanduelLegKey(pick.fanduelMarketId as string, pick.fanduelSelectionId as string))
+        if (price == null) continue
+        odds.push({ pickId: pick.id, americanOdds: price })
+      }
+      const missed = filed.length - odds.length
+      if (refreshed.warning) setLockNote(`${refreshed.warning} Those picks were locked with the saved prices.`)
+      else if (missed > 0) {
+        setLockNote(missed === 1 ? 'One pick kept its saved price. FanDuel no longer lists that line.' : `${missed} picks kept their saved price. FanDuel no longer lists those lines.`)
+      }
+    } catch (err) {
+      setLockNote(err instanceof Error ? `${err.message} Picks were locked with the saved prices.` : 'Picks were locked with the saved prices.')
+    }
+    dispatch({ type: 'lock-picks', actorId: actor.id, weekId: week.id, odds })
+    lockingRef.current = false
+    setLocking(false)
+  }
+
+  useEffect(() => {
+    setChosenId(actor.id)
+    setModal(null)
+    setEditing(false)
+    setSeed(null)
+    setPickedGame(null)
+  }, [weekId, actor.id])
+
+  useEffect(() => {
+    if (!modal) return
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setModal(null)
+        setSeed(null)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previous
+    }
+  }, [modal])
 
   if (!week) {
     return (
@@ -43,15 +122,16 @@ export function WeekPage() {
 
   return (
     <>
-      <p className="tiny">
-        <Link to="/">Board</Link>
-      </p>
+      <button className="btn" type="button" onClick={() => navigate('/')}>
+        Back
+      </button>
       <div className="spread">
         <div>
           <h1>{week.label}</h1>
           <p className="lede">
-            <span className={`pill ${week.status}`}>{week.status}</span> Lock {when(week.locksAt)}. Picks stay visible through the week.
+            <span className={`pill ${week.status}`}>{week.status === 'locked' ? 'Locked' : week.status}</span> Lock {when(week.locksAt)}.
           </p>
+          {lockNote && <p className="note">{lockNote}</p>}
         </div>
         {commissioner && (
           <div className="row">
@@ -61,8 +141,8 @@ export function WeekPage() {
               </button>
             )}
             {week.status === 'open' && (
-              <button className="btn" type="button" onClick={() => dispatch({ type: 'set-week-status', actorId: actor.id, weekId: week.id, status: 'locked' })}>
-                Lock picks
+              <button className="btn" type="button" disabled={locking} onClick={() => void lockPicks()}>
+                {locking ? 'Checking FanDuel…' : 'Lock picks'}
               </button>
             )}
             {week.status === 'locked' && (
@@ -91,10 +171,6 @@ export function WeekPage() {
           <span>{week.type === 'special' ? 'Special stake' : 'Weekly stake'}</span>
           <b>{formatUsd(stake)}</b>
         </div>
-        <div className="metric">
-          <span>Odds floor</span>
-          <b>{formatAmerican(state.settings.oddsFloor)}</b>
-        </div>
       </div>
       {week.status === 'open' && week.locksAt && new Date(week.locksAt).getTime() < Date.now() && (
         <p className="note">The planned lock time has passed. Picks stay open until a commissioner locks them.</p>
@@ -105,6 +181,87 @@ export function WeekPage() {
           <Link to={`/week/${monday.id}`}>Open {monday.label}</Link>
         </p>
       )}
+      {week.status === 'open' && currentWeek(state.weeks)?.id === week.id && chosenId && canPlayerPick(state, actor.id, week, chosenId) == null && !modal && !editing && (
+        <div className="row" style={{ marginTop: 16 }}>
+          <button
+            className="btn primary"
+            type="button"
+            onClick={() => {
+              setModal('choose')
+              setEditing(false)
+              setSeed(null)
+            }}
+          >
+            Make pick
+          </button>
+        </div>
+      )}
+      {chosenId && modal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setModal(null)
+            setSeed(null)
+          }}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Make pick"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div hidden={modal !== 'choose'}>
+              <MakePick
+                playerName={state.players.find((player) => player.id === chosenId)?.name ?? 'pick'}
+                locksAt={week.locksAt}
+                onChoose={(next) => {
+                  setSeed(next)
+                  setModal('form')
+                }}
+                onCancel={() => {
+                  setModal(null)
+                  setSeed(null)
+                  setPickedGame(null)
+                }}
+                onType={() => {
+                  setSeed(null)
+                  setModal('form')
+                }}
+                onGame={setPickedGame}
+              />
+            </div>
+            {modal === 'form' && (
+              <PickEditor
+                key={`${chosenId}-${seed?.fanduelSelectionId ?? seed?.description ?? 'typed'}`}
+                week={week}
+                playerId={chosenId}
+                seed={seed}
+                game={pickedGame}
+                onBack={() => setModal('choose')}
+                onDone={() => {
+                  setModal(null)
+                  setSeed(null)
+                  setPickedGame(null)
+                  setChosenId(actor.id)
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
+      {chosenId && editing && !modal && (
+        <PickEditor
+          key={`edit-${chosenId}`}
+          week={week}
+          playerId={chosenId}
+          onDone={() => {
+            setEditing(false)
+            setChosenId(actor.id)
+          }}
+        />
+      )}
+      {chosenId === actor.id && ownBlock && !modal && <p className="note">{ownBlock}</p>}
       <div className="table-wrap">
         <table>
           <thead>
@@ -119,22 +276,47 @@ export function WeekPage() {
             {state.players.filter((player) => player.active).map((player) => {
               const pick = state.picks.find((item) => item.weekId === week.id && item.playerId === player.id)
               const eligible = !week.eligiblePlayerIds || week.eligiblePlayerIds.includes(player.id)
+              const canEdit = canPlayerPick(state, actor.id, week, player.id) == null
               return (
-                <tr key={player.id}>
+                <tr key={player.id} className={chosenId === player.id ? 'is-selected' : undefined}>
                   <td>
-                    {player.name}
+                    {canEdit ? (
+                      <button
+                        className={chosenId === player.id ? 'name-btn is-on' : 'name-btn'}
+                        type="button"
+                        onClick={() => {
+                          setChosenId(player.id)
+                          setModal(null)
+                          setEditing(false)
+                          setSeed(null)
+                        }}
+                      >
+                        {player.name}
+                      </button>
+                    ) : (
+                      player.name
+                    )}
                     {!eligible && <div className="tiny">Not eligible</div>}
                   </td>
                   <td>
-                    {canPlayerPick(state, actor.id, week, player.id) == null ? (
-                      <button className="pick-cell" type="button" onClick={() => setEditing(player.id)}>
-                        {pick?.description ?? '—'}
+                    {canEdit && pick ? (
+                      <button
+                        className="pick-cell"
+                        type="button"
+                        onClick={() => {
+                          setChosenId(player.id)
+                          setModal(null)
+                          setEditing(true)
+                          setSeed(null)
+                        }}
+                      >
+                        <PickFace pick={pick} />
                       </button>
                     ) : (
-                      (pick?.description ?? '—')
+                      <PickFace pick={pick} />
                     )}
                   </td>
-                  <td className="num">{pick?.americanOdds != null ? formatAmerican(pick.americanOdds) : '—'}</td>
+                  <td className="odds">{pick?.americanOdds != null ? formatAmerican(pick.americanOdds) : '—'}</td>
                   <td>{pick ? formatResult(pick.result) : '—'}</td>
                 </tr>
               )
@@ -142,11 +324,6 @@ export function WeekPage() {
           </tbody>
         </table>
       </div>
-      {editing && <PickEditor key={editing} week={week} playerId={editing} onDone={() => setEditing(null)} />}
-      {!editing && !ownBlock && !pickFor(state, week.id, actor.id) && (
-        <PickEditor key={actor.id} week={week} playerId={actor.id} />
-      )}
-      {!editing && ownBlock && <p className="note">{ownBlock}</p>}
       {commissioner && week.status !== 'scheduled' && week.status !== 'void' && <SettlePanel key={week.id} week={week} />}
     </>
   )

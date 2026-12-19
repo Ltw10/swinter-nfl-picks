@@ -18,11 +18,12 @@ export function SettingsPage() {
   const [mondayStake, setMondayStake] = useState(String(state.settings.mondayStakeBps / 100))
   const [oddsFloor, setOddsFloor] = useState(String(state.settings.oddsFloor))
   const [mondayThreshold, setMondayThreshold] = useState(String(state.settings.mondayThresholdBps / 100))
-  const [fanduelState, setFanduelState] = useState(state.settings.fanduelState)
+  const [fanduelState, setFanduelState] = useState(state.settings.fanduelState.toUpperCase())
   const [pot, setPot] = useState(dollars(potCents(state.ledger)))
   const [potNote, setPotNote] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [specialLabel, setSpecialLabel] = useState('')
+  const [specialStake, setSpecialStake] = useState(String(state.settings.mondayStakeBps / 100))
 
   function saveRules() {
     const buyInCents = dollarsToCents(buyIn)
@@ -109,7 +110,7 @@ export function SettingsPage() {
           </label>
           <label className="field">
             FanDuel state
-            <input value={fanduelState} disabled={!commissioner} placeholder="ky" maxLength={2} onChange={(event) => setFanduelState(event.target.value)} />
+            <input value={fanduelState} disabled={!commissioner} placeholder="KY" maxLength={2} onChange={(event) => setFanduelState(event.target.value.toUpperCase())} />
           </label>
         </div>
         {commissioner && (
@@ -142,11 +143,20 @@ export function SettingsPage() {
       {commissioner && (
         <section className="card">
           <h2>Extra slate</h2>
-          <p className="tiny">Use this for a Thursday special or any bet that is not the automatic Monday. It uses the Monday stake percent and is open to the whole group.</p>
+          <p className="tiny">Use this for a Thursday special or any bet that is not the automatic Monday. It opens to the whole group, adds a board column, and becomes the current week.</p>
           <form
-            className="row"
+            className="row end"
             onSubmit={(event) => {
               event.preventDefault()
+              const stake = Number(specialStake)
+              if (!specialLabel.trim()) {
+                setMessage('Name the extra slate.')
+                return
+              }
+              if (!Number.isFinite(stake) || stake < 0 || stake > 100) {
+                setMessage('The extra slate stake is a percent of the pot from 0 to 100.')
+                return
+              }
               dispatch({
                 type: 'open-special',
                 actorId: actor.id,
@@ -154,6 +164,7 @@ export function SettingsPage() {
                 parentWeekId: null,
                 eligiblePlayerIds: null,
                 espnWeek: null,
+                stakeBps: Math.round(stake * 100),
               })
               setSpecialLabel('')
               setMessage(`${specialLabel.trim()} is open.`)
@@ -162,6 +173,10 @@ export function SettingsPage() {
             <label className="field">
               Name
               <input value={specialLabel} onChange={(event) => setSpecialLabel(event.target.value)} placeholder="TNF special" required />
+            </label>
+            <label className="field">
+              Stake (% of pot)
+              <input value={specialStake} onChange={(event) => setSpecialStake(event.target.value)} inputMode="decimal" required />
             </label>
             <button className="btn" type="submit">
               Open special

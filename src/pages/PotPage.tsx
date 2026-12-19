@@ -25,7 +25,7 @@ export function PotPage() {
       </p>
       {points.length > 1 && (
         <svg className="chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Pot after each week">
-          <polyline fill="none" stroke="#1c6b43" strokeWidth="2" points={coords.join(' ')} />
+          <polyline fill="none" stroke="var(--green)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" points={coords.join(' ')} />
         </svg>
       )}
       <div className="table-wrap">

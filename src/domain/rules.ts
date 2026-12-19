@@ -1,4 +1,4 @@
-import type { Pick, Player, PoolState, Settings, Week } from './types'
+import type { LegResult, Pick, Player, PoolState, Settings, TicketStatus, Week } from './types'
 import { isOddsAllowed } from './odds'
 
 export function isCommissioner(state: PoolState, playerId: string): boolean {
@@ -29,7 +29,16 @@ export function mondayShouldOpen(hitCount: number, rosterCount: number, threshol
 }
 
 export function stakeBpsFor(week: Week, settings: Settings): number {
+  if (week.stakeBps != null) return week.stakeBps
   return week.type === 'special' ? settings.mondayStakeBps : settings.weeklyStakeBps
+}
+
+/** The latest open week is current. A newly opened special sorts last, so it becomes current. */
+export function currentWeek(weeks: Week[]): Week | undefined {
+  const ordered = [...weeks].sort((a, b) => a.sortOrder - b.sortOrder)
+  const open = ordered.filter((week) => week.status === 'open')
+  if (open.length > 0) return open[open.length - 1]
+  return ordered.filter((week) => week.status !== 'scheduled').at(-1)
 }
 
 export function canPlayerPick(state: PoolState, actorId: string, week: Week, targetPlayerId: string): string | null {
@@ -65,4 +74,12 @@ export function pickBlockReason(
 
 export function hitters(state: PoolState, weekId: string): Player[] {
   return activePlayers(state).filter((player) => pickFor(state, weekId, player.id)?.result === 'hit')
+}
+
+/** One missed leg loses the parlay. A win waits until every leg is graded. */
+export function ticketFromResults(results: LegResult[]): TicketStatus | 'pending' {
+  if (results.some((result) => result === 'miss')) return 'lost'
+  if (results.length === 0 || results.some((result) => result === 'pending')) return 'pending'
+  if (results.every((result) => result === 'push' || result === 'void')) return 'void'
+  return 'won'
 }

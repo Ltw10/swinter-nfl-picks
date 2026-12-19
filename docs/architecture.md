@@ -57,7 +57,7 @@ The way to stay inside the free plan:
 - Show the remaining credits, which the API returns, and stop calling when the month is thin.
 - If the month runs out, keep the last saved board and let a player type the line and the odds. A typed leg joins the bet-slip link once it has a selection id.
 
-The API key lives in a Supabase Edge Function. A `VITE_` variable would ship the key to every browser, so the app does not have a key field.
+The API key lives in a Supabase Edge Function named `odds`, as the secret `ODDS_API_KEY`. A `VITE_` variable would ship the key to every browser, so the app does not have a key field. On a week page, a player presses their name and then Make pick. They choose a game. The function lists games for free and, the first time someone opens a game, loads that game's FanDuel lines. A saved game is reused for the week. Choosing a line fills the pick name, the price, the ESPN fields, and the FanDuel selection id when the feed sends one. When the commissioner locks the week, the function fetches the current price of each filed bet and stores that price. Opening a game again does not fetch.
 
 ESPN's public scoreboard has scores and some game lines. It does not have FanDuel prop prices or bet-slip ids, so it is used for grading only. Other free FanDuel feeds were set aside: TheRundown's free key stops at the moneyline, spread, and total, and the newer FanDuel-only APIs are either too small on their free tier or do not return bet-slip ids.
 
@@ -78,6 +78,5 @@ Official weeks labeled "Week N" carry ESPN week N. Monday specials use the paren
 
 ## What is left
 
-- The odds Edge Function and a picker that searches FanDuel instead of typing the line.
-- Refreshing bet-slip ids at the moment the commissioner clicks, so a moved line still opens.
+- Refreshing bet-slip ids when FanDuel replaces a line, so the link still opens. Locking updates the price of a line that is still listed.
 - The end-of-year equal split, as a ledger distribution once the season is closed.

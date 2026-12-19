@@ -150,6 +150,7 @@ export function importSpreadsheet(csv: string): PoolState {
       eligiblePlayerIds: null,
       mondayRule: false,
       espnWeek: type === 'special' ? lastOfficial?.espnWeek ?? null : espnWeekFromLabel(label),
+      stakeBps: null,
       settledStakeCents: null,
       settledMissFeeCents: null,
       settledTicketStatus: null,

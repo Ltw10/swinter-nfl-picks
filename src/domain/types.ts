@@ -63,6 +63,8 @@ export interface Week {
   /** Set when this special was created by the Monday rule, so regrading can open or close it. */
   mondayRule: boolean
   espnWeek: number | null
+  /** Extra-slate stake in basis points. Null means the week uses the season weekly or Monday percent. */
+  stakeBps: number | null
   settledStakeCents: number | null
   settledMissFeeCents: number | null
   settledTicketStatus: TicketStatus | null
@@ -145,6 +147,7 @@ export interface PickInput {
 export type Action =
   | { type: 'save-pick'; actorId: string; at: string; pick: PickInput }
   | { type: 'save-grades'; actorId: string; weekId: string; grades: GradeInput[] }
+  | { type: 'save-ticket-odds'; actorId: string; weekId: string; odds: number }
   | {
       type: 'settle-week'
       actorId: string
@@ -158,6 +161,7 @@ export type Action =
       postMoney: boolean
     }
   | { type: 'set-week-status'; actorId: string; weekId: string; status: WeekStatus }
+  | { type: 'lock-picks'; actorId: string; weekId: string; odds: { pickId: string; americanOdds: number }[] }
   | { type: 'set-lock-time'; actorId: string; weekId: string; locksAt: string | null }
   | { type: 'save-settings'; actorId: string; settings: Settings }
   | { type: 'set-pot'; actorId: string; at: string; amountCents: number; note: string }
@@ -178,6 +182,7 @@ export type Action =
       parentWeekId: string | null
       eligiblePlayerIds: string[] | null
       espnWeek: number | null
+      stakeBps: number
     }
   | { type: 'replace'; state: PoolState }
 

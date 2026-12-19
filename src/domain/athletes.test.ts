@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPickDescription, knownLeg, withKnownAthlete } from './knownAthletes'
+import { catalogTeam, espnIdForPlayerName, formatPickDescription, knownLeg, withKnownAthlete } from './knownAthletes'
 import { identityFromOddsOutcome } from './oddsApi'
 import type { Pick } from './types'
 
@@ -215,6 +215,9 @@ describe('sheet player names', () => {
     expect(formatPickDescription(knownLeg('Bills -1.5')!)).toBe('Buffalo Bills -1.5 Spread')
     expect(formatPickDescription(knownLeg('Giants +6.5')!)).toBe('New York Giants +6.5 Spread')
     expect(formatPickDescription(knownLeg('Bears ML')!)).toBe('Chicago Bears Moneyline')
+    expect(espnIdForPlayerName('James Cook')).toBe('4379399')
+    expect(catalogTeam('James Cook')).toBe('BUF')
+    expect(espnIdForPlayerName('James Cook III')).toBe('4379399')
     expect(
       formatPickDescription({
         subjectName: 'Buffalo Bills at Kansas City Chiefs',

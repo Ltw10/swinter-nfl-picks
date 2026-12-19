@@ -1,3 +1,4 @@
+import { namesMatch, pickNamed } from './names'
 import type { Pick, Side, StatKey } from './types'
 
 export interface KnownLeg {
@@ -266,16 +267,59 @@ export function withKnownAthlete(pick: Pick): Pick {
   }
 }
 
+const TEAM_BY_NAME = new Map(Object.entries(TEAM_NAMES).map(([abbreviation, name]) => [name.toLowerCase(), abbreviation]))
+
+/** ESPN abbreviation for a full Odds API team name, or an abbreviation that is already one of ours. */
+export function teamAbbreviation(name: string | null | undefined): string | null {
+  const text = name?.trim()
+  if (!text) return null
+  const upper = text.toUpperCase()
+  if (TEAM_NAMES[upper]) return upper
+  return TEAM_BY_NAME.get(text.toLowerCase()) ?? null
+}
+
+function catalogPlayers(name: string): Athlete[] {
+  const seen = new Set<string>()
+  const athletes: Athlete[] = []
+  for (const athlete of Object.values(ATHLETES)) {
+    if (seen.has(athlete.id)) continue
+    seen.add(athlete.id)
+    athletes.push(athlete)
+  }
+  return pickNamed(athletes, name, (athlete) => athlete.name)
+}
+
+/** ESPN id for a full player name. A team abbreviation breaks a tie. */
+export function espnIdForPlayerName(name: string, team?: string | null): string | null {
+  const found = catalogPlayers(name)
+  if (found.length === 0) return null
+  const abbreviation = team?.trim().toUpperCase()
+  if (abbreviation) {
+    const match = found.find((athlete) => athlete.team === abbreviation)
+    if (match) return match.id
+  }
+  return found.length === 1 ? found[0].id : null
+}
+
+/** Team abbreviation stored for a catalog player, when the odds feed did not send one. */
+export function catalogTeam(name: string): string | null {
+  const found = catalogPlayers(name)
+  return found.length === 1 ? found[0].team : null
+}
+
 /** Keep a stored id only while the typed name still belongs to that player. */
 export function athleteIdFor(
   description: string,
   subjectName: string,
   stored: { description: string; subjectName: string | null; espnAthleteId: string | null } | null,
+  team?: string | null,
 ): string | null {
   const typed = subjectName.trim()
   if (!typed) return null
   const known = knownLeg(description)
-  if (known?.subjectName === typed && known.espnAthleteId) return known.espnAthleteId
+  if (known?.subjectName && namesMatch(known.subjectName, typed) && known.espnAthleteId) return known.espnAthleteId
+  const fromName = espnIdForPlayerName(typed, team)
+  if (fromName) return fromName
   if (
     stored?.espnAthleteId &&
     stored.subjectName?.trim() === typed &&
@@ -291,7 +335,7 @@ function formatLine(line: number): string {
 }
 
 /** 69.5 becomes 70+ when that whole number is a multiple of 5. 3.5 and 31.5 stay as written. */
-function formatPropLine(line: number, side: Side): string {
+export function formatPropLine(line: number, side: Side): string {
   if (side !== 'over') return formatLine(line)
   const tenths = Math.round(line * 10)
   if (tenths % 10 === 0) return formatLine(line)

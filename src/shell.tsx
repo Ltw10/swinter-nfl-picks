@@ -1,10 +1,11 @@
 import { NavLink } from 'react-router-dom'
-import { potCents, formatUsd } from './domain/money'
+import fanduelLogo from './assets/fanduel.svg'
+import nflLogo from './assets/nfl.svg'
 import { isCommissioner } from './domain/rules'
 import { usePool } from './store'
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { state, actor, signOut, accountEmail, saveError } = usePool()
+  const { state, actor, signOut, saveError } = usePool()
   const links = [
     ['/', 'Board'],
     ['/standings', 'Standings'],
@@ -12,33 +13,34 @@ export function Shell({ children }: { children: React.ReactNode }) {
     ...(isCommissioner(state, actor.id) ? [['/users', 'Users']] : []),
     ['/settings', 'Settings'],
   ] as const
-  const pot = potCents(state.ledger)
 
   return (
     <>
       <header className="topbar">
         <div className="brand">
-          <p className="eyebrow">Swinter pool</p>
-          <strong>{state.settings.seasonName}</strong>
+          <strong>Swinter NFL Picks</strong>
+          <span>{state.settings.seasonName}</span>
         </div>
-        <div className="pot-readout">
-          <span>Pot</span>
-          <b>{formatUsd(pot)}</b>
-        </div>
-        <div className="actor">
-          <span>{actor.name}</span>
-          <button className="text-btn" type="button" onClick={signOut}>
-            Sign out{accountEmail ? ` ${accountEmail}` : ''}
-          </button>
+        <div className="brand-marks">
+          <img src={nflLogo} alt="NFL" />
+          <img src={fanduelLogo} alt="FanDuel" />
         </div>
       </header>
       {saveError && <p className="note page-note">{saveError}</p>}
       <nav className="nav">
-        {links.map(([to, label]) => (
-          <NavLink key={to} to={to} end={to === '/'}>
-            {label}
-          </NavLink>
-        ))}
+        <div className="nav-links">
+          {links.map(([to, label]) => (
+            <NavLink key={to} to={to} end={to === '/'}>
+              {label}
+            </NavLink>
+          ))}
+        </div>
+        <div className="nav-user">
+          <span className="nav-name">{actor.name}</span>
+          <button className="btn" type="button" onClick={signOut}>
+            Log out
+          </button>
+        </div>
       </nav>
       <main className="page">{children}</main>
     </>

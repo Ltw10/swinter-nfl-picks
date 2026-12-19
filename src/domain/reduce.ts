@@ -104,6 +104,7 @@ function syncMonday(state: PoolState, parent: Week): PoolState {
       eligiblePlayerIds: eligible,
       mondayRule: true,
       espnWeek: parent.espnWeek,
+      stakeBps: null,
       settledStakeCents: null,
       settledMissFeeCents: null,
       settledTicketStatus: null,
@@ -217,6 +218,22 @@ export function reduce(state: PoolState, action: Action): PoolState {
         weeks: state.weeks.map((week) => (week.id === action.weekId ? { ...week, status: action.status } : week)),
       }
     }
+    case 'lock-picks': {
+      if (!isCommissioner(state, action.actorId)) return state
+      const week = state.weeks.find((item) => item.id === action.weekId)
+      if (!week || week.status !== 'open') return state
+      const prices = new Map(action.odds.map((item) => [item.pickId, item.americanOdds]))
+      return {
+        ...state,
+        weeks: state.weeks.map((item) => (item.id === action.weekId ? { ...item, status: 'locked' } : item)),
+        picks: state.picks.map((pick) => {
+          if (pick.weekId !== action.weekId) return pick
+          const price = prices.get(pick.id)
+          if (price == null || !Number.isFinite(price)) return pick
+          return { ...pick, americanOdds: price }
+        }),
+      }
+    }
     case 'set-lock-time': {
       if (!isCommissioner(state, action.actorId)) return state
       return {
@@ -228,6 +245,7 @@ export function reduce(state: PoolState, action: Action): PoolState {
       if (!isCommissioner(state, action.actorId)) return state
       const label = action.label.trim()
       if (!label) return state
+      if (!Number.isFinite(action.stakeBps) || action.stakeBps < 0 || action.stakeBps > 10000) return state
       const sort = Math.max(...state.weeks.map((week) => week.sortOrder)) + 1
       const week: Week = {
         id: `special-${slugSafe(label)}-${sort}`,
@@ -241,6 +259,7 @@ export function reduce(state: PoolState, action: Action): PoolState {
         eligiblePlayerIds: action.eligiblePlayerIds,
         mondayRule: false,
         espnWeek: action.espnWeek,
+        stakeBps: Math.round(action.stakeBps),
         settledStakeCents: null,
         settledMissFeeCents: null,
         settledTicketStatus: null,
@@ -286,6 +305,16 @@ export function reduce(state: PoolState, action: Action): PoolState {
       if (!week || week.status === 'void') return state
       return applyGrades(state, week, action.grades, false, new Date().toISOString(), action.actorId)
     }
+    case 'save-ticket-odds': {
+      if (!isCommissioner(state, action.actorId)) return state
+      const week = weekById(state, action.weekId)
+      if (!week || week.status === 'void' || week.status === 'scheduled') return state
+      if (!Number.isFinite(action.odds) || action.odds === 0) return state
+      return {
+        ...state,
+        weeks: state.weeks.map((item) => (item.id === week.id ? { ...item, settledOdds: action.odds } : item)),
+      }
+    }
     case 'settle-week': {
       if (!isCommissioner(state, action.actorId)) return state
       const week = weekById(state, action.weekId)
@@ -296,9 +325,9 @@ export function reduce(state: PoolState, action: Action): PoolState {
         status: 'settled',
         settledStakeCents: action.postMoney ? action.stakeCents : week.settledStakeCents,
         settledMissFeeCents: action.postMoney ? (week.type === 'official' ? state.settings.missFeeCents : 0) : week.settledMissFeeCents,
-        settledTicketStatus: action.postMoney ? action.ticketStatus : week.settledTicketStatus,
+        settledTicketStatus: action.ticketStatus,
         settledPayoutCents: action.postMoney ? action.payoutCents : week.settledPayoutCents,
-        settledOdds: action.postMoney ? action.ticketOdds : week.settledOdds,
+        settledOdds: action.ticketOdds ?? week.settledOdds,
       }
       next = { ...next, weeks: next.weeks.map((item) => (item.id === week.id ? settled : item)) }
       if (!action.postMoney) return syncMonday(next, settled)

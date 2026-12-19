@@ -1,14 +1,19 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { fetchEspnWeek, suggestLeg } from '../domain/espn'
-import { betSlipChecklist, fanduelParlayUrl } from '../domain/fanduel'
+import { fanduelParlayUrl } from '../domain/fanduel'
 import { formatUsd, stakeCents } from '../domain/money'
-import { decimalToAmerican, formatAmerican, parlayDecimal, parseAmerican } from '../domain/odds'
-import { pickFor, stakeBpsFor } from '../domain/rules'
+import { decimalToAmerican, formatAmerican, parlayDecimal, parseAmerican, payoutCentsFor } from '../domain/odds'
+import { pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
 import { potExcludingWeek } from '../domain/reduce'
-import { formatResult, type LegResult, type TicketStatus, type Week } from '../domain/types'
+import { type LegResult, type TicketStatus, type Week } from '../domain/types'
 import { usePool } from '../store'
 
-const RESULTS: LegResult[] = ['pending', 'hit', 'miss', 'push', 'void']
+function ticketLabel(status: TicketStatus | 'pending'): string {
+  if (status === 'won') return 'Won'
+  if (status === 'lost') return 'Lost'
+  if (status === 'void') return 'Void'
+  return 'Pending'
+}
 
 export function SettlePanel({ week }: { week: Week }) {
   const { state, dispatch, actor } = usePool()
@@ -19,18 +24,14 @@ export function SettlePanel({ week }: { week: Week }) {
     return active.filter((player) => ids.has(player.id))
   }, [state.players, state.picks, week])
 
-  const [grades, setGrades] = useState(() =>
-    players.map((player) => {
-      const pick = pickFor(state, week.id, player.id)
-      return { playerId: player.id, result: pick?.result ?? 'pending', note: pick?.resultNote ?? '' }
-    }),
-  )
   const bankroll = potExcludingWeek(state, week.id)
   const suggested = week.settledStakeCents ?? stakeCents(bankroll, stakeBpsFor(week, state.settings))
-  const [stake, setStake] = useState(((week.settledStakeCents ?? suggested) / 100).toFixed(2))
-  const [payout, setPayout] = useState(((week.settledPayoutCents ?? 0) / 100).toFixed(2))
-  const [ticketStatus, setTicketStatus] = useState<TicketStatus>(week.settledTicketStatus ?? 'lost')
+  const derived = ticketFromResults(players.map((player) => pickFor(state, week.id, player.id)?.result ?? 'pending'))
+  const ticket = week.settledTicketStatus ?? (derived === 'pending' ? null : derived)
   const [odds, setOdds] = useState(week.settledOdds != null ? formatAmerican(week.settledOdds) : '')
+  const [editing, setEditing] = useState(false)
+  const [stake, setStake] = useState(((week.settledStakeCents ?? suggested) / 100).toFixed(2))
+  const [ticketStatus, setTicketStatus] = useState<TicketStatus>(ticket === 'won' || ticket === 'void' ? ticket : 'lost')
   const [postMoney, setPostMoney] = useState(week.ledgerMode === 'app')
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,6 +50,65 @@ export function SettlePanel({ week }: { week: Week }) {
     (pick) => pick.weekId === week.id && (!pick.fanduelMarketId || !pick.fanduelSelectionId),
   )
 
+  useEffect(() => {
+    if (!editing) return
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setEditing(false)
+    }
+    document.addEventListener('keydown', onKey)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previous
+    }
+  }, [editing])
+
+  function gradesFromPicks() {
+    return players.map((player) => {
+      const pick = pickFor(state, week.id, player.id)
+      return { playerId: player.id, result: (pick?.result ?? 'pending') as LegResult, note: pick?.resultNote ?? null }
+    })
+  }
+
+  function settle(
+    nextTicket: TicketStatus,
+    stakeCentsValue: number,
+    post: boolean,
+    grades = gradesFromPicks(),
+  ) {
+    const oddsValue = week.settledOdds
+    if (post && nextTicket === 'won' && oddsValue == null) {
+      setMessage('Save the final parlay odds before posting a win.')
+      return false
+    }
+    const payoutCents = nextTicket === 'won' && oddsValue != null ? payoutCentsFor(stakeCentsValue, oddsValue) : 0
+    dispatch({
+      type: 'settle-week',
+      actorId: actor.id,
+      at: new Date().toISOString(),
+      weekId: week.id,
+      grades,
+      stakeCents: stakeCentsValue,
+      payoutCents,
+      ticketStatus: nextTicket,
+      ticketOdds: oddsValue,
+      postMoney: post,
+    })
+    return true
+  }
+
+  function saveOdds() {
+    const parsed = parseAmerican(odds)
+    if (parsed == null) {
+      setMessage('Enter the final parlay odds as an American price, such as +800.')
+      return
+    }
+    dispatch({ type: 'save-ticket-odds', actorId: actor.id, weekId: week.id, odds: parsed })
+    setOdds(formatAmerican(parsed))
+    setMessage(`Saved final parlay odds ${formatAmerican(parsed)}.`)
+  }
+
   async function suggest() {
     if (week.espnWeek == null) {
       setMessage('This slate has no ESPN week number, so grade it by hand.')
@@ -63,18 +123,37 @@ export function SettlePanel({ week }: { week: Week }) {
         setMessage('ESPN has no final games for that week yet.')
         return
       }
-      setGrades((current) =>
-        current.map((grade) => {
-          const pick = pickFor(state, week.id, grade.playerId)
-          if (!pick?.statKey) return grade
-          const suggestion = suggestLeg(pick, games)
-          if (!suggestion || suggestion.result === 'pending') {
-            return { ...grade, note: suggestion?.note ?? grade.note }
-          }
-          return { ...grade, result: suggestion.result, note: suggestion.note }
-        }),
+      const grades = players.map((player) => {
+        const pick = pickFor(state, week.id, player.id)
+        const current = { playerId: player.id, result: pick?.result ?? 'pending', note: pick?.resultNote ?? null }
+        if (!pick?.statKey) return current
+        const suggestion = suggestLeg(pick, games)
+        if (!suggestion || suggestion.result === 'pending') {
+          return { ...current, note: suggestion?.note ?? current.note }
+        }
+        return { playerId: player.id, result: suggestion.result, note: suggestion.note }
+      })
+      dispatch({ type: 'save-grades', actorId: actor.id, weekId: week.id, grades })
+      const nextTicket = ticketFromResults(grades.map((grade) => grade.result))
+      if (nextTicket === 'pending' || grades.some((grade) => grade.result === 'pending')) {
+        setMessage(
+          nextTicket === 'lost'
+            ? 'ESPN graded a loss, so the parlay is a loss. Finish the other legs, then post from Edit if you need to change the ticket or stake.'
+            : 'ESPN filled the grades it could. The parlay stays pending until every leg is graded.',
+        )
+        return
+      }
+      if (nextTicket === 'won' && week.ledgerMode === 'app' && week.settledOdds == null) {
+        setMessage('ESPN graded every leg as a win. Save the final parlay odds, then post from Edit.')
+        return
+      }
+      const posted = settle(nextTicket, week.settledStakeCents ?? suggested, week.ledgerMode === 'app', grades)
+      if (!posted) return
+      setMessage(
+        week.ledgerMode === 'app'
+          ? `ESPN graded the parlay as ${ticketLabel(nextTicket).toLowerCase()}. Settlement posted.`
+          : `ESPN graded the parlay as ${ticketLabel(nextTicket).toLowerCase()}. The imported pot was left as it is.`,
       )
-      setMessage('ESPN filled the grades it could. Change any of them before you post.')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'ESPN could not be reached.')
     } finally {
@@ -82,170 +161,129 @@ export function SettlePanel({ week }: { week: Week }) {
     }
   }
 
-  function post() {
+  function openEdit() {
+    setStake(((week.settledStakeCents ?? suggested) / 100).toFixed(2))
+    setTicketStatus(ticket === 'won' || ticket === 'void' ? ticket : derived === 'won' ? 'won' : 'lost')
+    setPostMoney(week.ledgerMode === 'app')
+    setEditing(true)
+  }
+
+  function postEdit() {
     const stakeCentsValue = Math.round(Number(stake) * 100)
-    const payoutCents = Math.round(Number(payout) * 100)
-    if (!Number.isFinite(stakeCentsValue) || stakeCentsValue < 0 || !Number.isFinite(payoutCents) || payoutCents < 0) {
-      setMessage('Stake and payout need to be dollar amounts.')
+    if (!Number.isFinite(stakeCentsValue) || stakeCentsValue < 0) {
+      setMessage('Stake needs to be a dollar amount.')
       return
     }
-    if (postMoney && ticketStatus === 'won' && payoutCents === 0) {
-      const ok = window.confirm('The ticket is marked won and the payout is $0.00. Post that anyway?')
+    if (postMoney && ticketStatus === 'won' && week.settledOdds == null) {
+      setMessage('Save the final parlay odds before posting a win.')
+      return
+    }
+    if (postMoney && ticketStatus === 'won') {
+      const payoutCents = payoutCentsFor(stakeCentsValue, week.settledOdds as number)
+      const ok = window.confirm(`Post this win with a ${formatUsd(payoutCents)} payout?`)
       if (!ok) return
     }
-    dispatch({
-      type: 'settle-week',
-      actorId: actor.id,
-      at: new Date().toISOString(),
-      weekId: week.id,
-      grades: grades.map((grade) => ({ playerId: grade.playerId, result: grade.result, note: grade.note || null })),
-      stakeCents: stakeCentsValue,
-      payoutCents,
-      ticketStatus,
-      ticketOdds: odds.trim() ? parseAmerican(odds) : null,
-      postMoney,
-    })
+    if (!settle(ticketStatus, stakeCentsValue, postMoney)) return
+    setEditing(false)
     setMessage(postMoney ? 'Settlement posted.' : 'Grades saved. The pot was left as it is.')
   }
 
-  const checklist = betSlipChecklist(
-    state.players
-      .filter((player) => state.picks.some((pick) => pick.weekId === week.id && pick.playerId === player.id))
-      .map((player) => {
-        const pick = pickFor(state, week.id, player.id)!
-        return {
-          who: player.name,
-          description: pick.description,
-          odds: pick.americanOdds != null ? formatAmerican(pick.americanOdds) : 'no odds',
-        }
-      }),
-  )
-
   return (
     <section className="card">
-      <h2>Bet slip and settlement</h2>
-      <p className="tiny">
-        Suggested stake is {formatUsd(suggested)} from {formatUsd(bankroll)} before this week&apos;s posted money.
-        {estimate != null && ` Estimated parlay price ${formatAmerican(decimalToAmerican(estimate))}, before FanDuel reprices same-game legs.`}
-      </p>
-      <div className="row">
-        {link ? (
-          <a className="btn primary" href={link} target="_blank" rel="noreferrer">
-            Open in FanDuel
-          </a>
-        ) : (
-          <button className="btn" type="button" disabled>
-            Open in FanDuel
-          </button>
-        )}
-        <button
-          className="btn"
-          type="button"
-          onClick={() => {
-            void navigator.clipboard.writeText(checklist)
-            setMessage('Checklist copied.')
-          }}
-        >
-          Copy checklist
-        </button>
-        <button className="btn" type="button" onClick={() => void suggest()} disabled={busy}>
-          {busy ? 'Checking ESPN…' : 'Suggest grades from ESPN'}
-        </button>
-      </div>
-      {!state.settings.fanduelState && <p className="tiny">Set the FanDuel state on the Settings tab before the bet-slip link will build. Market ids are different in each state.</p>}
-      {missingIds.length > 0 && (
+      <div className="card-section">
+        <h2>Bet slip</h2>
         <p className="tiny">
-          {missingIds.length === 1
-            ? '1 leg still needs a FanDuel market id and selection id, so it stays on the checklist instead of the link.'
-            : `${missingIds.length} legs still need a FanDuel market id and selection id, so they stay on the checklist instead of the link.`}
+          Suggested stake is {formatUsd(suggested)} from {formatUsd(bankroll)} before this week&apos;s posted money.
+          {estimate != null && ` Estimated parlay price ${formatAmerican(decimalToAmerican(estimate))}, before FanDuel reprices same-game legs.`}
+          {week.settledOdds != null && ` Saved parlay odds ${formatAmerican(week.settledOdds)}.`}
         </p>
-      )}
-      <div className="table-wrap" style={{ marginTop: 12 }}>
-        <table>
-          <thead>
-            <tr>
-              <th>Player</th>
-              <th>Leg</th>
-              <th>Result</th>
-              <th>Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {grades.map((grade) => {
-              const player = state.players.find((item) => item.id === grade.playerId)
-              const pick = pickFor(state, week.id, grade.playerId)
-              return (
-                <tr key={grade.playerId}>
-                  <td>{player?.name}</td>
-                  <td>{pick?.description ?? 'No pick'}</td>
-                  <td>
-                    <select
-                      value={grade.result}
-                      onChange={(event) =>
-                        setGrades((current) =>
-                          current.map((item) =>
-                            item.playerId === grade.playerId ? { ...item, result: event.target.value as LegResult } : item,
-                          ),
-                        )
-                      }
-                    >
-                      {RESULTS.map((result) => (
-                        <option key={result} value={result}>
-                          {formatResult(result)}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <input
-                      value={grade.note}
-                      onChange={(event) =>
-                        setGrades((current) =>
-                          current.map((item) => (item.playerId === grade.playerId ? { ...item, note: event.target.value } : item)),
-                        )
-                      }
-                    />
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="row">
+          {link ? (
+            <a className="btn primary" href={link} target="_blank" rel="noreferrer">
+              Open in FanDuel
+            </a>
+          ) : (
+            <button className="btn" type="button" disabled>
+              Open in FanDuel
+            </button>
+          )}
+        </div>
+        {!state.settings.fanduelState && <p className="tiny">Set the FanDuel state on the Settings tab before the bet-slip link will build. Market ids are different in each state.</p>}
+        {missingIds.length > 0 && (
+          <p className="tiny">
+            {missingIds.length === 1
+              ? '1 leg still needs a FanDuel market id and selection id, so it stays off the link.'
+              : `${missingIds.length} legs still need a FanDuel market id and selection id, so they stay off the link.`}
+          </p>
+        )}
+        <div className="odds-save-block">
+          <label className="field" htmlFor="parlay-odds">
+            Final parlay odds
+          </label>
+          <div className="odds-save">
+            <input id="parlay-odds" value={odds} onChange={(event) => setOdds(event.target.value)} placeholder="+800" />
+            <button className="btn" type="button" onClick={saveOdds}>
+              Save odds
+            </button>
+          </div>
+        </div>
       </div>
-      <div className="fields" style={{ marginTop: 12 }}>
-        <label className="field">
-          Ticket
-          <select value={ticketStatus} onChange={(event) => setTicketStatus(event.target.value as TicketStatus)}>
-            <option value="lost">Lost</option>
-            <option value="won">Won</option>
-            <option value="void">Void</option>
-          </select>
-        </label>
-        <label className="field">
-          Stake in dollars
-          <input value={stake} onChange={(event) => setStake(event.target.value)} inputMode="decimal" />
-        </label>
-        <label className="field">
-          Payout returned
-          <input value={payout} onChange={(event) => setPayout(event.target.value)} inputMode="decimal" />
-        </label>
-        <label className="field">
-          Ticket odds
-          <input value={odds} onChange={(event) => setOdds(event.target.value)} placeholder="+800" />
-        </label>
+      <div className="card-section">
+        <h2>Settlement</h2>
+        <p className="tiny">
+          {ticket
+            ? `Parlay ${ticketLabel(ticket).toLowerCase()}.`
+            : derived === 'lost'
+              ? 'One graded leg missed, so the parlay is a loss.'
+              : 'Grade the legs from ESPN. One miss makes the parlay a loss.'}
+        </p>
+        <div className="row">
+          <button className="btn" type="button" onClick={() => void suggest()} disabled={busy}>
+            {busy ? 'Checking ESPN…' : 'Grade Results from ESPN'}
+          </button>
+          <button className="btn" type="button" onClick={openEdit}>
+            Edit
+          </button>
+        </div>
+        {week.type === 'official' && <p className="tiny">A blank official grade is posted as a miss. Specials do not charge the miss fee.</p>}
       </div>
-      <label className="check" style={{ marginTop: 12 }}>
-        <input type="checkbox" checked={postMoney} onChange={(event) => setPostMoney(event.target.checked)} />
-        Post stake, payout, and miss fees to the pot
-      </label>
-      {week.ledgerMode === 'sheet' && (
-        <p className="tiny">This week came from the spreadsheet. Leave the box unchecked to grade legs without moving the imported pot.</p>
-      )}
-      {week.type === 'official' && <p className="tiny">A blank official grade is posted as a miss. Specials do not charge the miss fee.</p>}
       {message && <p className="note">{message}</p>}
-      <button className="btn primary" type="button" onClick={post} style={{ marginTop: 12 }}>
-        {week.status === 'settled' ? 'Update settlement' : 'Post settlement'}
-      </button>
+      {editing && (
+        <div className="modal-backdrop" onClick={() => setEditing(false)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Edit settlement" onClick={(event) => event.stopPropagation()}>
+            <h2>Edit settlement</h2>
+            <div className="fields">
+              <label className="field">
+                Ticket
+                <select value={ticketStatus} onChange={(event) => setTicketStatus(event.target.value as TicketStatus)}>
+                  <option value="lost">Lost</option>
+                  <option value="won">Won</option>
+                  <option value="void">Void</option>
+                </select>
+              </label>
+              <label className="field">
+                Stake in dollars
+                <input value={stake} onChange={(event) => setStake(event.target.value)} inputMode="decimal" />
+              </label>
+            </div>
+            <label className="check" style={{ marginTop: 12 }}>
+              <input type="checkbox" checked={postMoney} onChange={(event) => setPostMoney(event.target.checked)} />
+              Post settlement
+            </label>
+            {week.ledgerMode === 'sheet' && (
+              <p className="tiny">This week came from the spreadsheet. Leave the box unchecked to keep the imported pot.</p>
+            )}
+            <div className="row" style={{ marginTop: 12 }}>
+              <button className="btn primary" type="button" onClick={postEdit}>
+                {week.status === 'settled' ? 'Update settlement' : 'Post settlement'}
+              </button>
+              <button className="btn" type="button" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

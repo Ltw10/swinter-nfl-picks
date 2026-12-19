@@ -1,3 +1,7 @@
+export function fanduelLegKey(marketId: string, selectionId: string): string {
+  return `${marketId.trim()}\t${selectionId.trim()}`
+}
+
 export function fanduelParlayUrl(
   stateCode: string,
   legs: { marketId: string; selectionId: string }[],
@@ -15,10 +19,4 @@ export function fanduelParlayUrl(
     )
     .join('&')
   return `${host}/addToBetslip?${query}`
-}
-
-export function betSlipChecklist(
-  legs: { who: string; description: string; odds: string }[],
-): string {
-  return legs.map((leg, index) => `${index + 1}. ${leg.who}: ${leg.description} (${leg.odds})`).join('\n')
 }

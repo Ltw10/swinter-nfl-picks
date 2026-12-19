@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { suggestLeg, scorerFromPlay, type ParsedGame } from './espn'
-import { fanduelParlayUrl } from './fanduel'
+import { fanduelLegKey, fanduelParlayUrl } from './fanduel'
 import { importSpreadsheet } from './importSpreadsheet'
 import { formatUsd, stakeCents } from './money'
-import { isOddsAllowed, parlayDecimal } from './odds'
+import { isOddsAllowed, parlayDecimal, payoutCentsFor } from './odds'
 import { reduce, potExcludingWeek } from './reduce'
-import { mondayShouldOpen } from './rules'
+import { currentWeek, mondayShouldOpen, stakeBpsFor, ticketFromResults } from './rules'
 import { gradedRecord, officialMisses, payoutPerPlayerCents, playerNetCents } from './standings'
 import { DEFAULT_SETTINGS } from './importSpreadsheet'
 import type { Pick, Player, PoolState, Week } from './types'
@@ -95,6 +95,7 @@ function week(overrides: Partial<Week> = {}): Week {
     eligiblePlayerIds: null,
     mondayRule: false,
     espnWeek: 1,
+    stakeBps: null,
     settledStakeCents: null,
     settledMissFeeCents: null,
     settledTicketStatus: null,
@@ -132,6 +133,38 @@ function grade(playerId: string, result: 'hit' | 'miss') {
 }
 
 describe('pool rules', () => {
+  it('locks an open week and stores the refreshed prices', () => {
+    const open = pool()
+    open.weeks[0] = week({ status: 'open' })
+    open.picks = [
+      {
+        id: 'p1',
+        weekId: 'w1',
+        playerId: 'b',
+        description: 'Chase Brown 60+ Rushing Yards Over',
+        americanOdds: 120,
+        statKey: 'rushing_yards',
+        subjectName: 'Chase Brown',
+        team: 'CIN',
+        espnAthleteId: null,
+        line: 59.5,
+        side: 'over',
+        fanduelMarketId: '42.1',
+        fanduelSelectionId: '9001',
+        result: 'pending',
+        resultNote: null,
+        updatedAt: '',
+        updatedBy: '',
+      },
+    ]
+    const next = reduce(open, { type: 'lock-picks', actorId: 'a', weekId: 'w1', odds: [{ pickId: 'p1', americanOdds: -105 }] })
+    expect(next.weeks[0]?.status).toBe('locked')
+    expect(next.picks[0]?.americanOdds).toBe(-105)
+    const ignored = reduce(open, { type: 'lock-picks', actorId: 'b', weekId: 'w1', odds: [{ pickId: 'p1', americanOdds: -105 }] })
+    expect(ignored.weeks[0]?.status).toBe('open')
+    expect(ignored.picks[0]?.americanOdds).toBe(120)
+  })
+
   it('accepts -300 and longer, and rejects heavier favorites', () => {
     expect(isOddsAllowed(-300, -300)).toBe(true)
     expect(isOddsAllowed(-150, -300)).toBe(true)
@@ -221,6 +254,28 @@ describe('pool rules', () => {
       },
     })
     expect(allowed.picks.some((pick) => pick.weekId === monday?.id && pick.playerId === 'a')).toBe(true)
+  })
+
+  it('opens a named special at the chosen pot percent and makes it the current week', () => {
+    const open = pool()
+    open.weeks[0] = week({ status: 'open' })
+    const next = reduce(open, {
+      type: 'open-special',
+      actorId: 'a',
+      label: 'TNF special',
+      parentWeekId: null,
+      eligiblePlayerIds: null,
+      espnWeek: null,
+      stakeBps: 500,
+    })
+    const special = next.weeks.find((item) => item.label === 'TNF special')
+    expect(special?.type).toBe('special')
+    expect(special?.status).toBe('open')
+    expect(special?.stakeBps).toBe(500)
+    expect(stakeBpsFor(special!, next.settings)).toBe(500)
+    expect(stakeCents(8000, stakeBpsFor(special!, next.settings))).toBe(400)
+    expect(currentWeek(next.weeks)?.id).toBe(special?.id)
+    expect(next.weeks.map((item) => item.label)).toContain('TNF special')
   })
 
   it('does not charge miss fees on a special, and a settings change leaves a settled week alone', () => {
@@ -383,6 +438,10 @@ describe('FanDuel and ESPN', () => {
     )
   })
 
+  it('keeps two FanDuel legs apart when they share a selection id', () => {
+    expect(fanduelLegKey('42.1', '9001')).not.toBe(fanduelLegKey('42.2', '9001'))
+  })
+
   it('reads a scoring play and a receiving line', () => {
     expect(scorerFromPlay('Dak Prescott 12 Yd pass to CeeDee Lamb (Brandon Aubrey Kick)')).toBe('CeeDee Lamb')
     const games: ParsedGame[] = [
@@ -437,6 +496,24 @@ describe('FanDuel and ESPN', () => {
 
   it('prices a two-leg parlay', () => {
     expect(parlayDecimal([-110, -110])).toBeCloseTo(americanToDecimalProduct(), 5)
+  })
+
+  it('loses the parlay as soon as one leg misses', () => {
+    expect(ticketFromResults(['hit', 'pending', 'miss'])).toBe('lost')
+    expect(ticketFromResults(['hit', 'pending'])).toBe('pending')
+    expect(ticketFromResults(['hit', 'push', 'void'])).toBe('won')
+    expect(ticketFromResults(['push', 'void'])).toBe('void')
+    expect(payoutCentsFor(1401, 800)).toBe(12609)
+  })
+
+  it('saves the final parlay odds before settlement', () => {
+    const open = pool()
+    open.weeks[0].status = 'locked'
+    const next = reduce(open, { type: 'save-ticket-odds', actorId: 'a', weekId: 'w1', odds: 650 })
+    expect(next.weeks[0]?.settledOdds).toBe(650)
+    expect(next.weeks[0]?.status).toBe('locked')
+    const ignored = reduce(open, { type: 'save-ticket-odds', actorId: 'b', weekId: 'w1', odds: 650 })
+    expect(ignored.weeks[0]?.settledOdds).toBeNull()
   })
 })
 

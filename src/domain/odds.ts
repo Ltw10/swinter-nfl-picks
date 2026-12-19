@@ -32,6 +32,11 @@ export function parlayDecimal(prices: number[]): number | null {
   return prices.reduce((product, price) => product * americanToDecimal(price), 1)
 }
 
+/** FanDuel payout includes the stake coming back. */
+export function payoutCentsFor(stakeCents: number, odds: number): number {
+  return Math.round(stakeCents * americanToDecimal(odds))
+}
+
 export function impliedProbability(odds: number): number {
   if (odds > 0) return 100 / (odds + 100)
   return Math.abs(odds) / (Math.abs(odds) + 100)

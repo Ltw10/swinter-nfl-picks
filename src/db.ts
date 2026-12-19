@@ -38,6 +38,7 @@ type WeekRow = {
   eligible_player_ids: string[] | null
   monday_rule: boolean
   espn_week: number | null
+  stake_bps: number | null
   settled_stake_cents: number | null
   settled_miss_fee_cents: number | null
   settled_ticket_status: Week['settledTicketStatus']
@@ -101,6 +102,7 @@ function weekFromRow(row: WeekRow): Week {
     eligiblePlayerIds: row.eligible_player_ids,
     mondayRule: row.monday_rule,
     espnWeek: row.espn_week,
+    stakeBps: row.stake_bps,
     settledStakeCents: row.settled_stake_cents,
     settledMissFeeCents: row.settled_miss_fee_cents,
     settledTicketStatus: row.settled_ticket_status,

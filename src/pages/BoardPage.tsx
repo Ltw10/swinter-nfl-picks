@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { PickEditor } from '../components/PickEditor'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican } from '../domain/odds'
-import { canPlayerPick } from '../domain/rules'
+import { canPlayerPick, currentWeek, stakeBpsFor } from '../domain/rules'
 import type { Pick, Player, PoolState, Week } from '../domain/types'
 import { usePool } from '../store'
 
@@ -68,9 +68,10 @@ export function BoardPage() {
   const players = state.players.filter((player) => player.active)
   const pot = potCents(state.ledger)
   const openWeeks = weeks.filter((week) => week.status === 'open')
-  const currentWeeks = openWeeks.length > 0 ? openWeeks : weeks.filter((week) => week.status !== 'scheduled').slice(-1)
-  const open = openWeeks[0]
-  const stake = open ? stakeCents(pot, open.type === 'special' ? state.settings.mondayStakeBps : state.settings.weeklyStakeBps) : null
+  const current = currentWeek(weeks)
+  const currentWeeks = openWeeks.length > 0 ? openWeeks : current ? [current] : []
+  const open = current?.status === 'open' ? current : undefined
+  const stake = open ? stakeCents(pot, stakeBpsFor(open, state.settings)) : null
   const selectedWeek = selected ? weeks.find((week) => week.id === selected.weekId) : undefined
   const editor =
     selected && selectedWeek ? (
@@ -87,9 +88,6 @@ export function BoardPage() {
       <div className="spread">
         <div>
           <h1>The board</h1>
-          <p className="lede">
-            Everyone can see picks before they are locked. {open ? `${open.label} is open.` : 'No week is open.'}
-          </p>
         </div>
         {open && (
           <Link className="btn primary" to={`/week/${open.id}`}>

@@ -1,4 +1,7 @@
+import { namesMatch, pickNamed } from './names'
 import type { LegResult, Pick, Side, StatKey } from './types'
+
+export { namesMatch, normName } from './names'
 
 export interface PlayerStatLine {
   id: string | null
@@ -24,23 +27,8 @@ export interface GradeSuggestion {
   note: string
 }
 
-export function normName(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ')
-}
-
-export function namesMatch(left: string, right: string): boolean {
-  const a = normName(left)
-  const b = normName(right)
-  return Boolean(a && b && a === b)
-}
-
 function findByName<T extends { name: string }>(name: string, rows: T[]): T[] {
-  return rows.filter((row) => namesMatch(name, row.name))
+  return pickNamed(rows, name, (row) => row.name)
 }
 
 function findPlayers(pick: Pick, players: PlayerStatLine[]): PlayerStatLine[] {
