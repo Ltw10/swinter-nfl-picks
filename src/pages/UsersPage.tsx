@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { formatUsd } from '../domain/money'
 import { isCommissioner } from '../domain/rules'
-import type { Player } from '../domain/types'
+import { unpaidOfficialMisses } from '../domain/standings'
+import type { Player, PoolState } from '../domain/types'
 import { usePool } from '../store'
 
 export function UsersPage() {
@@ -33,6 +35,7 @@ export function UsersPage() {
               <th>Name</th>
               <th>Email</th>
               <th className="admin-col">Admin</th>
+              <th>Money Due</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -83,6 +86,12 @@ export function UsersPage() {
       {message && <p className="note">{message}</p>}
     </>
   )
+}
+
+function moneyDueLabel(state: PoolState, player: Player): string {
+  const weeks = unpaidOfficialMisses(state.picks, state.weeks, player.id)
+  if (weeks.length === 0) return '—'
+  return `${weeks.map((week) => week.label).join(', ')} · ${formatUsd(weeks.length * state.settings.missFeeCents)}`
 }
 
 function UserRow({ player, onMessage }: { player: Player; onMessage: (message: string) => void }) {
@@ -145,6 +154,7 @@ function UserRow({ player, onMessage }: { player: Player; onMessage: (message: s
           />
         </label>
       </td>
+      <td className="money-due">{moneyDueLabel(state, player)}</td>
       <td>
         <div className="row">
           <button className="btn" type="button" onClick={() => save()}>

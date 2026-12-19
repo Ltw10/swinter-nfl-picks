@@ -12,7 +12,7 @@ function dollars(cents: number): string {
 }
 
 export function SettingsPage() {
-  const { state, dispatch, actor } = usePool()
+  const { state, dispatch, actor, reload } = usePool()
   const commissioner = isCommissioner(state, actor.id)
   const [seasonName, setSeasonName] = useState(state.settings.seasonName)
   const [buyIn, setBuyIn] = useState(dollars(state.settings.buyInCents))
@@ -199,7 +199,7 @@ export function SettingsPage() {
       {commissioner && (
         <section className="card">
           <h2>Stats</h2>
-          <p className="tiny">Refresh pulls this season’s player yards and each settled leg’s box score from ESPN. The Stats page reads that saved copy.</p>
+          <p className="tiny">Refresh reloads the pool and pulls this season’s player yards and each settled or locked leg’s actual from ESPN. Week pages and the Stats page use that saved copy, and the pot chart uses the parlay odds saved on each week.</p>
           <button
             className="btn"
             type="button"
@@ -209,8 +209,10 @@ export function SettingsPage() {
               setMessage('Refreshing stats…')
               void (async () => {
                 try {
-                  const collected = await collectRefreshedStats(state, setMessage)
+                  const fresh = await reload()
+                  const collected = await collectRefreshedStats(fresh, setMessage)
                   await saveRefreshedStats(collected.seasonYear, collected.seasonRows, collected.actualRows)
+                  await reload()
                   const missed = collected.missedWeeks.length > 0 ? ` ESPN did not return ${collected.missedWeeks.join(', ')}.` : ''
                   setMessage(`Saved season stats for ${collected.seasonRows.length} players and box scores for ${collected.actualRows.length} legs.${missed}`)
                 } catch (error) {

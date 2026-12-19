@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useReducer, useRef, useState, typ
 import type { Session } from '@supabase/supabase-js'
 import { AuthScreen } from './AuthScreen'
 import { clearPasswordRequirement, passwordRequiredFor } from './authPassword'
-import { claimSession, loadPool, saveOwnPick, savePool } from './db'
+import { claimSession, deleteOwnPick, loadPool, saveOwnPick, savePool } from './db'
 import { SetPasswordScreen } from './SetPasswordScreen'
 import { DEFAULT_SETTINGS } from './domain/importSpreadsheet'
 import { reduce } from './domain/reduce'
@@ -23,6 +23,8 @@ interface StoreValue {
   dispatch: Dispatch<Action>
   actor: Player
   signOut: () => void
+  reload: () => Promise<PoolState>
+  statsRevision: number
   accountEmail: string | null
   saveError: string | null
 }
@@ -43,6 +45,7 @@ export function PoolProvider({ children }: { children: ReactNode }) {
   const [gateError, setGateError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [passwordGate, setPasswordGate] = useState(0)
+  const [statsRevision, setStatsRevision] = useState(0)
   const stateRef = useRef(state)
   const sessionPlayerRef = useRef<Player | null>(null)
   const tail = useRef(Promise.resolve())
@@ -118,6 +121,12 @@ export function PoolProvider({ children }: { children: ReactNode }) {
           await savePool(next)
           return
         }
+        if (action.type === 'clear-pick') {
+          const pick = prev.picks.find((item) => item.weekId === action.weekId && item.playerId === action.playerId)
+          if (!pick) throw new Error('The pick was not cleared.')
+          await deleteOwnPick(pick.id)
+          return
+        }
         if (action.type !== 'save-pick') throw new Error('A commissioner has to do that.')
         const pick = next.picks.find((item) => item.weekId === action.pick.weekId && item.playerId === action.pick.playerId)
         if (!pick) throw new Error('The pick was not saved.')
@@ -139,6 +148,14 @@ export function PoolProvider({ children }: { children: ReactNode }) {
   const signOut = () => {
     clearPasswordRequirement()
     void supabase.auth.signOut()
+  }
+
+  async function reload() {
+    const loaded = await loadPool()
+    baseDispatch({ type: 'replace', state: loaded })
+    stateRef.current = loaded
+    setStatsRevision((value) => value + 1)
+    return loaded
   }
 
   if (session && passwordRequiredFor(session.user.id)) {
@@ -169,6 +186,8 @@ export function PoolProvider({ children }: { children: ReactNode }) {
     dispatch,
     actor,
     signOut,
+    reload,
+    statsRevision,
     accountEmail: session?.user.email ?? null,
     saveError,
   }

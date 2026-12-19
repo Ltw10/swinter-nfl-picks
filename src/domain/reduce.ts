@@ -1,5 +1,5 @@
 import type { Action, GradeInput, LedgerEntry, Pick, PoolState, Week } from './types'
-import { activePlayers, classifiedWeekType, classifyWeeks, hitters, isCommissioner, mondayShouldOpen, pickBlockReason, pickFor, weekById } from './rules'
+import { activePlayers, canPlayerPick, classifiedWeekType, classifyWeeks, hitters, isCommissioner, mondayShouldOpen, pickBlockReason, pickFor, weekById } from './rules'
 
 function withPick(state: PoolState, pick: Pick): PoolState {
   const picks = state.picks.filter((existing) => existing.id !== pick.id)
@@ -58,6 +58,7 @@ function applyGrades(
         fanduelSelectionId: null,
         result,
         resultNote: grade?.note ?? 'No pick at lock.',
+        paidUp: false,
         updatedAt: at,
         updatedBy: actorId,
       })
@@ -67,6 +68,7 @@ function applyGrades(
       ...existing,
       result,
       resultNote: grade?.note ?? existing.resultNote,
+      paidUp: result === 'miss' ? existing.paidUp === true : false,
     })
   }
   return next
@@ -300,11 +302,31 @@ function applyAction(state: PoolState, action: Action): PoolState {
         fanduelSelectionId: action.pick.fanduelSelectionId?.trim() || null,
         result: commissioner && action.pick.result ? action.pick.result : existing?.result ?? 'pending',
         resultNote: commissioner ? action.pick.resultNote ?? existing?.resultNote ?? null : existing?.resultNote ?? null,
+        paidUp:
+          (commissioner && action.pick.result ? action.pick.result : existing?.result ?? 'pending') === 'miss'
+            ? existing?.paidUp === true
+            : false,
         updatedAt: action.at,
         updatedBy: action.actorId,
       }
       const next = withPick(state, pick)
       return commissioner ? syncMonday(next, week) : next
+    }
+    case 'clear-pick': {
+      const week = weekById(state, action.weekId)
+      if (!week) return state
+      if (canPlayerPick(state, action.actorId, week, action.playerId)) return state
+      const existing = pickFor(state, week.id, action.playerId)
+      if (!existing) return state
+      const next = { ...state, picks: state.picks.filter((pick) => pick.id !== existing.id) }
+      return isCommissioner(state, action.actorId) ? syncMonday(next, week) : next
+    }
+    case 'set-paid-up': {
+      if (!isCommissioner(state, action.actorId)) return state
+      const week = weekById(state, action.weekId)
+      const existing = week ? pickFor(state, week.id, action.playerId) : undefined
+      if (!week || !existing || week.type !== 'official' || week.status === 'void' || existing.result !== 'miss') return state
+      return withPick(state, { ...existing, paidUp: action.paidUp })
     }
     case 'save-grades': {
       if (!isCommissioner(state, action.actorId)) return state

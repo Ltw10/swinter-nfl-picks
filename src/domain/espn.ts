@@ -1,5 +1,10 @@
+import { espnWeekFromLabel } from './importSpreadsheet'
+import { teamAbbreviation, TEAM_NAMES, withKnownAthlete } from './knownAthletes'
+import { teamsInGame } from './marks'
 import { namesMatch, pickNamed } from './names'
-import type { LegResult, Pick, Side, StatKey } from './types'
+import { isMondaySpecialLabel } from './rules'
+import type { LegResult, Pick, Side, StatKey, Week } from './types'
+import { isNumberedWeek, isOpeningDay } from './weekDates'
 
 export { namesMatch, normName } from './names'
 
@@ -12,12 +17,19 @@ export interface PlayerStatLine {
   rushingYards: number | null
   passingYards: number | null
   passingTouchdowns: number | null
+  touchdowns: number | null
 }
 
 export interface ParsedGame {
   id: string
   name: string
   completed: boolean
+  date: string | null
+  weekday: string | null
+  awayTeam: string | null
+  homeTeam: string | null
+  awayScore: number | null
+  homeScore: number | null
   players: PlayerStatLine[]
   touchdownScorers: string[]
 }
@@ -54,11 +66,71 @@ function readStat(player: PlayerStatLine, stat: StatKey): number | null {
     case 'passing_tds':
       return player.passingTouchdowns ?? 0
     case 'anytime_td':
+      return player.touchdowns ?? 0
     case 'moneyline':
     case 'spread':
     case 'total':
       return null
   }
+}
+
+function nflAbbr(value: string | null | undefined): string | null {
+  const upper = value?.trim().toUpperCase() ?? ''
+  if (!upper) return null
+  if (upper === 'WAS') return 'WSH'
+  if (upper === 'JAC') return 'JAX'
+  if (TEAM_NAMES[upper]) return upper
+  return teamAbbreviation(value)
+}
+
+function easternWeekday(iso: string | null): { date: string; weekday: string } | null {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+  return { date: `${value('year')}-${value('month')}-${value('day')}`, weekday: value('weekday') }
+}
+
+function scoreNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value !== 'string' || value === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function formatScore(game: ParsedGame): string | null {
+  if (!game.awayTeam || !game.homeTeam || game.awayScore == null || game.homeScore == null) return null
+  return `${game.awayTeam} ${game.awayScore}, ${game.homeTeam} ${game.homeScore}`
+}
+
+function gameForTeam(games: ParsedGame[], team: string | null): ParsedGame | null {
+  if (!team) return null
+  const matches = games.filter((game) => game.completed && (game.awayTeam === team || game.homeTeam === team))
+  return matches.length === 1 ? matches[0] : null
+}
+
+function gameForTotal(pick: Pick, games: ParsedGame[]): ParsedGame | null {
+  const teams = teamsInGame(pick.subjectName) 
+  const wanted = teams.length === 2 ? teams : teamsInGame(pick.description)
+  if (wanted.length !== 2) return null
+  const matches = games.filter(
+    (game) =>
+      game.completed &&
+      ((game.awayTeam === wanted[0] && game.homeTeam === wanted[1]) || (game.awayTeam === wanted[1] && game.homeTeam === wanted[0])),
+  )
+  return matches.length === 1 ? matches[0] : null
+}
+
+function touchdownsFor(player: PlayerStatLine, scorers: string[]): number {
+  if (player.touchdowns != null) return player.touchdowns
+  return scorers.filter((name) => namesMatch(name, player.name)).length
 }
 
 function compare(value: number, line: number, side: Side): LegResult {
@@ -76,15 +148,63 @@ function compare(value: number, line: number, side: Side): LegResult {
 
 /** Box-score number for a yard, reception, or touchdown leg. Null when the player or stat is missing. */
 export function legActual(pick: Pick, games: ParsedGame[]): number | null {
-  if (!pick.statKey || pick.statKey === 'moneyline' || pick.statKey === 'spread' || pick.statKey === 'total' || pick.statKey === 'anytime_td') {
+  const filled = withKnownAthlete(pick)
+  if (!filled.statKey || filled.statKey === 'moneyline' || filled.statKey === 'spread' || filled.statKey === 'total') {
     return null
   }
-  if (!pick.subjectName && !pick.espnAthleteId) return null
+  if (!filled.subjectName && !filled.espnAthleteId) return null
   const completed = games.filter((game) => game.completed)
   const players = completed.flatMap((game) => game.players)
-  const matches = findPlayers(pick, players)
+  const matches = findPlayers(filled, players)
   if (matches.length !== 1) return null
-  return readStat(matches[0], pick.statKey)
+  if (filled.statKey === 'anytime_td') return touchdownsFor(matches[0], completed.flatMap((game) => game.touchdownScorers))
+  return readStat(matches[0], filled.statKey)
+}
+
+/** Week-page actual: yards, receptions, touchdowns, a final score, or a game total. */
+export function formatLegActual(pick: Pick, games: ParsedGame[]): string | null {
+  const filled = withKnownAthlete(pick)
+  if (!filled.statKey) return null
+  const completed = games.filter((game) => game.completed)
+  if (filled.statKey === 'moneyline' || filled.statKey === 'spread') {
+    const game = gameForTeam(completed, nflAbbr(filled.team))
+    return game ? formatScore(game) : null
+  }
+  if (filled.statKey === 'total') {
+    const game = gameForTotal(filled, completed)
+    if (!game || game.awayScore == null || game.homeScore == null) return null
+    return String(game.awayScore + game.homeScore)
+  }
+  const actual = legActual(filled, completed)
+  return actual == null ? null : String(actual)
+}
+
+export interface SavedActualRow {
+  pick_id: string
+  actual: number | null
+  display: string
+}
+
+/** Saved week-page values for picks whose games are already final. */
+export function savedActualRows(picks: Pick[], games: ParsedGame[]): SavedActualRow[] {
+  const rows: SavedActualRow[] = []
+  for (const pick of picks) {
+    const display = formatLegActual(pick, games)
+    if (!display) continue
+    const filled = withKnownAthlete(pick)
+    const actual =
+      filled.statKey === 'total'
+        ? Number(display)
+        : filled.statKey === 'moneyline' || filled.statKey === 'spread'
+          ? null
+          : legActual(filled, games)
+    rows.push({
+      pick_id: pick.id,
+      actual: actual != null && Number.isFinite(actual) ? actual : null,
+      display,
+    })
+  }
+  return rows
 }
 
 export function suggestLeg(pick: Pick, games: ParsedGame[]): GradeSuggestion | null {
@@ -158,6 +278,7 @@ function blankLine(): PlayerStatLine {
     rushingYards: null,
     passingYards: null,
     passingTouchdowns: null,
+    touchdowns: null,
   }
 }
 
@@ -179,6 +300,24 @@ export function parseSummary(data: unknown): ParsedGame | null {
   const name = typeof header?.name === 'string' ? header.name : 'Game'
   const status = asRecord(asRecord(competition?.status)?.type)
   const completed = status?.completed === true || status?.state === 'post'
+  const when = easternWeekday(typeof competition?.date === 'string' ? competition.date : null)
+  let awayTeam: string | null = null
+  let homeTeam: string | null = null
+  let awayScore: number | null = null
+  let homeScore: number | null = null
+  for (const competitor of asArray(competition?.competitors)) {
+    const row = asRecord(competitor)
+    const team = nflAbbr(typeof asRecord(row?.team)?.abbreviation === 'string' ? (asRecord(row?.team)?.abbreviation as string) : null)
+    const score = scoreNumber(row?.score)
+    if (row?.homeAway === 'away') {
+      awayTeam = team
+      awayScore = score
+    }
+    if (row?.homeAway === 'home') {
+      homeTeam = team
+      homeScore = score
+    }
+  }
 
   const players = new Map<string, PlayerStatLine>()
   const box = asRecord(root.boxscore)
@@ -205,6 +344,16 @@ export function parseSummary(data: unknown): ParsedGame | null {
           if (key === 'rushingYards') line.rushingYards = value
           if (key === 'passingYards') line.passingYards = value
           if (key === 'passingTouchdowns') line.passingTouchdowns = value
+          if (
+            key === 'rushingTouchdowns' ||
+            key === 'receivingTouchdowns' ||
+            key === 'kickReturnTouchdowns' ||
+            key === 'puntReturnTouchdowns' ||
+            key === 'interceptionTouchdowns' ||
+            key === 'defensiveTouchdowns'
+          ) {
+            line.touchdowns = (line.touchdowns ?? 0) + (value ?? 0)
+          }
         })
         players.set(key, line)
       }
@@ -221,7 +370,25 @@ export function parseSummary(data: unknown): ParsedGame | null {
     if (scorer) touchdownScorers.push(scorer)
   }
 
-  return { id, name, completed, players: [...players.values()], touchdownScorers }
+  for (const line of players.values()) {
+    const scored = touchdownScorers.filter((scorer) => namesMatch(scorer, line.name)).length
+    if (scored > 0) line.touchdowns = scored
+    else if (line.touchdowns == null) line.touchdowns = 0
+  }
+
+  return {
+    id,
+    name,
+    completed,
+    date: when?.date ?? null,
+    weekday: when?.weekday ?? null,
+    awayTeam,
+    homeTeam,
+    awayScore,
+    homeScore,
+    players: [...players.values()],
+    touchdownScorers,
+  }
 }
 
 export function parseScoreboard(data: unknown): { id: string; completed: boolean }[] {
@@ -274,19 +441,65 @@ export function gamelogWeekStat(data: unknown, week: number, stat: StatKey): num
   return null
 }
 
+const weekCache = new Map<string, Promise<ParsedGame[]>>()
+
 export async function fetchEspnWeek(year: number, week: number): Promise<ParsedGame[]> {
-  const boardResponse = await fetch(
-    `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=${year}&seasontype=2&week=${week}`,
-  )
-  if (!boardResponse.ok) throw new Error(`ESPN scoreboard returned ${boardResponse.status}`)
-  const events = parseScoreboard(await boardResponse.json())
-  const finished = events.filter((event) => event.completed)
-  const games: ParsedGame[] = []
-  for (const event of finished) {
-    const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${event.id}`)
-    if (!response.ok) continue
-    const game = parseSummary(await response.json())
-    if (game) games.push({ ...game, completed: true })
+  const key = `${year}-${week}`
+  const cached = weekCache.get(key)
+  if (cached) return cached
+  const pending = (async () => {
+    const boardResponse = await fetch(
+      `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=${year}&seasontype=2&week=${week}`,
+    )
+    if (!boardResponse.ok) throw new Error(`ESPN scoreboard returned ${boardResponse.status}`)
+    const events = parseScoreboard(await boardResponse.json())
+    const finished = events.filter((event) => event.completed)
+    const games: ParsedGame[] = []
+    for (const event of finished) {
+      const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${event.id}`)
+      if (!response.ok) continue
+      const game = parseSummary(await response.json())
+      if (game) games.push({ ...game, completed: true })
+    }
+    return games
+  })()
+  weekCache.set(key, pending)
+  try {
+    return await pending
+  } catch (error) {
+    weekCache.delete(key)
+    throw error
   }
-  return games
+}
+
+function nearbyWeeks(espnWeek: number): number[] {
+  return [espnWeek - 1, espnWeek, espnWeek + 1].filter((week) => week >= 1 && week <= 18)
+}
+
+function gamesForPicks(games: ParsedGame[], picks: Pick[], label: string): ParsedGame[] {
+  const teams = new Set(
+    picks.flatMap((pick) => {
+      const filled = withKnownAthlete(pick)
+      const team = nflAbbr(filled.team)
+      const totalTeams = filled.statKey === 'total' ? teamsInGame(filled.subjectName) : []
+      return [...(team ? [team] : []), ...totalTeams]
+    }),
+  )
+  if (teams.size === 0) return games
+  let matched = games.filter((game) => teams.has(game.awayTeam ?? '') || teams.has(game.homeTeam ?? ''))
+  if (isMondaySpecialLabel(label)) matched = matched.filter((game) => game.weekday === 'Mon')
+  else if (/tnf|thursday|thank/i.test(label)) matched = matched.filter((game) => game.weekday === 'Thu' || game.weekday === 'Wed')
+  return matched
+}
+
+/** Completed games for this slate, including nearby weeks when a special is dated off its stored ESPN week. */
+export async function fetchGamesForSlate(week: Week, picks: Pick[], seasonYear: number): Promise<ParsedGame[]> {
+  const espnWeek = week.espnWeek ?? espnWeekFromLabel(week.label)
+  if (espnWeek == null) return []
+  const slatePicks = picks.filter((pick) => pick.weekId === week.id)
+  if (isNumberedWeek(week.label) || isOpeningDay(week.label)) return fetchEspnWeek(seasonYear, espnWeek)
+  const weeks = /tnf|thursday/i.test(week.label) ? nearbyWeeks(espnWeek) : [espnWeek]
+  const games = (await Promise.all(weeks.map((item) => fetchEspnWeek(seasonYear, item).catch(() => [])))).flat()
+  const matched = gamesForPicks(games, slatePicks, week.label)
+  return matched.length > 0 ? matched : games
 }

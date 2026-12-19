@@ -1,4 +1,4 @@
-import { fetchEspnWeek, gamelogWeekStat, legActual } from './espn'
+import { fetchGamesForSlate, gamelogWeekStat, savedActualRows } from './espn'
 import { espnWeekFromLabel } from './importSpreadsheet'
 import { withKnownAthlete } from './knownAthletes'
 import { fetchSeasonProduction, tallyPlayers } from './playerStats'
@@ -7,7 +7,7 @@ import type { PoolState, StatKey } from './types'
 export interface RefreshedStats {
   seasonYear: number
   seasonRows: { athlete_id: string; games: number; yards: number }[]
-  actualRows: { pick_id: string; actual: number }[]
+  actualRows: { pick_id: string; actual: number | null; display: string }[]
   missedWeeks: string[]
 }
 
@@ -30,36 +30,37 @@ export async function collectRefreshedStats(
   }
 
   const weeks = state.weeks
-    .filter((week) => week.status === 'settled')
+    .filter((week) => week.status === 'settled' || week.status === 'locked')
     .map((week) => ({ ...week, espnWeek: week.espnWeek ?? espnWeekFromLabel(week.label) }))
     .filter((week) => week.espnWeek != null)
-  const espnWeeks = [...new Set(weeks.map((week) => week.espnWeek as number))].sort((a, b) => a - b)
-  const gamesByWeek = new Map<number, Awaited<ReturnType<typeof fetchEspnWeek>>>()
-  const missedWeeks: string[] = []
-  for (const espnWeek of espnWeeks) {
-    onProgress?.(`Loading ESPN week ${espnWeek} box scores…`)
-    try {
-      gamesByWeek.set(espnWeek, await fetchEspnWeek(seasonYear, espnWeek))
-    } catch {
-      missedWeeks.push(`Week ${espnWeek}`)
-    }
-  }
-
   const actualRows: RefreshedStats['actualRows'] = []
   const gamelogs = new Map<string, Promise<unknown>>()
+  const missedWeeks: string[] = []
   for (const week of weeks) {
-    const games = gamesByWeek.get(week.espnWeek as number)
-    if (!games || games.length === 0) {
-      if (!missedWeeks.includes(week.label)) missedWeeks.push(week.label)
+    onProgress?.(`Loading ${week.label} box scores…`)
+    let games: Awaited<ReturnType<typeof fetchGamesForSlate>> = []
+    try {
+      games = await fetchGamesForSlate(week, picks, seasonYear)
+    } catch {
+      missedWeeks.push(week.label)
       continue
     }
-    for (const pick of picks.filter((row) => row.weekId === week.id)) {
-      let actual = legActual(pick, games)
-      if (actual == null && pick.espnAthleteId && pick.statKey) {
-        actual = await gamelogActual(gamelogs, pick.espnAthleteId, seasonYear, week.espnWeek as number, pick.statKey)
+    if (games.length === 0) {
+      missedWeeks.push(week.label)
+      continue
+    }
+    const weekPicks = picks.filter((row) => row.weekId === week.id)
+    const saved = new Map(savedActualRows(weekPicks, games).map((row) => [row.pick_id, row]))
+    for (const pick of weekPicks) {
+      const row = saved.get(pick.id)
+      if (row) {
+        actualRows.push(row)
+        continue
       }
+      if (!pick.espnAthleteId || !pick.statKey || week.espnWeek == null) continue
+      const actual = await gamelogActual(gamelogs, pick.espnAthleteId, seasonYear, week.espnWeek, pick.statKey)
       if (actual == null) continue
-      actualRows.push({ pick_id: pick.id, actual })
+      actualRows.push({ pick_id: pick.id, actual, display: String(actual) })
     }
   }
 

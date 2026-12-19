@@ -1,7 +1,8 @@
 import { parseCsv } from './importSpreadsheet'
-import { parseDollarsCell } from './money'
+import { parseDollarsCell, stakeCents } from './money'
 import { payoutCentsFor } from './odds'
-import type { PoolState, PotSnapshot } from './types'
+import { ticketFromResults } from './rules'
+import type { Pick, PoolState, PotSnapshot, TicketStatus, Week } from './types'
 
 export interface PotPoint {
   label: string
@@ -18,6 +19,15 @@ interface SheetMoney {
   nextCents: number | null
 }
 
+interface ReplayWeek {
+  oneLeg: boolean
+  ticket: TicketStatus | 'pending'
+  actualStake: number | null
+  odds: number | null
+  missFee: number
+  impliedPayout: number | null
+}
+
 /** A $5 miss row is one person. A real parlay win would add far more than a dollar of sheet error. */
 function lostByOneLeg(row: SheetMoney): boolean {
   if (row.missCents !== 500 || row.currentCents == null || row.nextCents == null || row.stakeCents == null) return false
@@ -25,7 +35,24 @@ function lostByOneLeg(row: SheetMoney): boolean {
   return profit <= 150
 }
 
-export function sheetMoneyByLabel(csv: string): Map<string, SheetMoney> {
+function sheetFee(row: SheetMoney | undefined, missFeeCents: number): number {
+  if (row?.missCents == null || missFeeCents <= 0) return 0
+  return row.missCents % missFeeCents === 0 ? row.missCents : 0
+}
+
+function sheetTicket(row: SheetMoney | undefined): TicketStatus | 'pending' {
+  if (row == null || row.currentCents == null || row.nextCents == null || row.stakeCents == null) return 'pending'
+  if (lostByOneLeg(row)) return 'lost'
+  const added = row.nextCents - (row.currentCents - row.stakeCents) - sheetFee(row, 500)
+  return added > 150 ? 'won' : 'lost'
+}
+
+function impliedPayout(row: SheetMoney | undefined): number | null {
+  if (row?.currentCents == null || row.stakeCents == null || row.nextCents == null) return null
+  return row.nextCents - row.currentCents + row.stakeCents
+}
+
+export function sheetMoneyColumns(csv: string): (SheetMoney | undefined)[] {
   const rows = parseCsv(csv)
   const headers = (rows[0] ?? []).slice(1).map((header) => header.trim())
   const labeled = new Map<string, string[]>()
@@ -35,65 +62,100 @@ export function sheetMoneyByLabel(csv: string): Map<string, SheetMoney> {
       labeled.set(label, row)
     }
   }
-  const money = new Map<string, SheetMoney>()
-  headers.forEach((label, index) => {
-    if (!label) return
+  return headers.map((label, index) => {
+    if (!label) return undefined
     const column = index + 1
-    money.set(label, {
+    return {
       stakeCents: parseDollarsCell(labeled.get('Bet Amount')?.[column] ?? ''),
       missCents: parseDollarsCell(labeled.get('Misses ($5 each)')?.[column] ?? ''),
       currentCents: parseDollarsCell(labeled.get('Current Pot Amount')?.[column] ?? ''),
       nextCents: parseDollarsCell(labeled.get('Next Week Pot')?.[column] ?? ''),
-    })
+    }
   })
-  return money
 }
 
 function weekLabel(snapshot: PotSnapshot): string {
   return snapshot.label.replace(/^After\s+/, '')
 }
 
-/**
- * Change in the pot if that week's one miss had been a hit.
- * Saved parlay odds pay the real return. The spreadsheet did not record a price,
- * so those weeks put the stake back and leave out the $5.
- */
-function altDelta(stakeCents: number | null, odds: number | null): number {
-  if (stakeCents != null && odds != null && odds !== 0) return -stakeCents + payoutCentsFor(stakeCents, odds)
-  return 0
+function picksFor(state: PoolState, weekId: string): Pick[] {
+  return state.picks.filter((pick) => pick.weekId === weekId)
+}
+
+function replayWeek(state: PoolState, week: Week | undefined, row: SheetMoney | undefined): ReplayWeek {
+  const picks = week ? picksFor(state, week.id) : []
+  const graded = picks.length > 0 && picks.every((pick) => pick.result !== 'pending')
+  const misses = picks.filter((pick) => pick.result === 'miss').length
+  const ticket = week?.settledTicketStatus ?? (graded ? ticketFromResults(picks.map((pick) => pick.result)) : sheetTicket(row))
+  const oneLeg = ticket === 'lost' && (graded || week?.settledTicketStatus != null ? misses === 1 : row != null && lostByOneLeg(row))
+  const official = week?.type !== 'special'
+  const missFee = !official
+    ? 0
+    : graded
+      ? misses * state.settings.missFeeCents
+      : sheetFee(row, state.settings.missFeeCents)
+  return {
+    oneLeg,
+    ticket: oneLeg ? 'lost' : ticket,
+    actualStake: row?.stakeCents ?? week?.settledStakeCents ?? null,
+    odds: week?.settledOdds ?? null,
+    missFee,
+    impliedPayout: week?.settledPayoutCents ?? impliedPayout(row),
+  }
+}
+
+function stakeBps(week: Week | undefined, state: PoolState): number {
+  if (week?.type === 'special') return state.settings.mondayStakeBps
+  return state.settings.weeklyStakeBps
+}
+
+function winPayout(stake: number, replay: ReplayWeek): number | null {
+  if (replay.odds != null && replay.odds !== 0) return payoutCentsFor(stake, replay.odds)
+  if (replay.impliedPayout != null && replay.actualStake != null && replay.actualStake > 0) {
+    return Math.round((stake * replay.impliedPayout) / replay.actualStake)
+  }
+  return replay.impliedPayout
 }
 
 export function buildPotSeries(state: PoolState, csv: string): PotPoint[] {
-  const sheet = sheetMoneyByLabel(csv)
+  const columns = sheetMoneyColumns(csv)
+  const weeks = [...state.weeks].sort((a, b) => a.sortOrder - b.sortOrder)
   const snapshots = state.snapshots.filter((point) => point.potCents > 0)
-  const opening = sheet.get(weekLabel(snapshots[0] ?? { label: '', potCents: 0, kind: 'sheet' }))?.currentCents
+  const opening = columns[weeks[0]?.sortOrder ?? 0]?.currentCents
   const start = opening ?? snapshots[0]?.potCents ?? 0
   if (snapshots.length === 0 && start === 0) return []
 
   const points: PotPoint[] = [{ label: 'Opening', potCents: start, altCents: start, oneLeg: false }]
   let actual = start
   let alt = start
+  let diverged = false
+  let weekIndex = 0
   for (const snapshot of snapshots) {
     const label = weekLabel(snapshot)
-    const delta = snapshot.potCents - actual
+    while (weekIndex < weeks.length && weeks[weekIndex]?.label !== label) weekIndex += 1
+    const week = weeks[weekIndex]
+    if (week) weekIndex += 1
+    const row = week ? columns[week.sortOrder] : undefined
+    const replay = replayWeek(state, week, row)
+    const previousActual = actual
     actual = snapshot.potCents
-    const week = state.weeks.find((item) => item.label === label)
-    const fromApp = week != null && week.ledgerMode === 'app' && week.settledTicketStatus != null
-    let oneLeg = false
-    let stake: number | null = null
-    let odds: number | null = null
-    if (fromApp && week) {
-      const misses = state.picks.filter((pick) => pick.weekId === week.id && pick.result === 'miss')
-      oneLeg = week.settledTicketStatus === 'lost' && misses.length === 1
-      stake = week.settledStakeCents
-      odds = week.settledOdds
-    } else {
-      const row = sheet.get(label)
-      oneLeg = row != null && lostByOneLeg(row)
-      stake = row?.stakeCents ?? null
+
+    if (replay.oneLeg && replay.odds != null && replay.odds !== 0 && replay.actualStake != null) {
+      const stake = diverged ? stakeCents(alt, stakeBps(week, state)) : replay.actualStake
+      alt = alt - stake + payoutCentsFor(stake, replay.odds)
+      diverged = true
+    } else if (!diverged) {
+      alt = replay.oneLeg ? alt : alt + (snapshot.potCents - previousActual)
+    } else if (replay.ticket === 'won') {
+      const stake = stakeCents(alt, stakeBps(week, state))
+      const payout = winPayout(stake, replay)
+      if (payout != null) alt = alt - stake + payout
+    } else if (replay.ticket === 'lost') {
+      const stake = stakeCents(alt, stakeBps(week, state))
+      alt = alt - stake + replay.missFee
     }
-    alt += oneLeg ? altDelta(stake, odds) : delta
-    points.push({ label, potCents: actual, altCents: alt, oneLeg })
+
+    points.push({ label, potCents: actual, altCents: alt, oneLeg: replay.oneLeg })
   }
   const live = state.ledger.reduce((sum, entry) => sum + entry.amountCents, 0)
   const last = points[points.length - 1]

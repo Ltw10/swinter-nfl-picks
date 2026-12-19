@@ -258,6 +258,7 @@ export function importSpreadsheet(csv: string): PoolState {
         fanduelSelectionId: null,
         result: 'pending',
         resultNote: null,
+        paidUp: false,
         updatedAt: '2026-12-18T00:00:00.000Z',
         updatedBy: 'import',
       })

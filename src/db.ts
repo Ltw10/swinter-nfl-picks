@@ -66,6 +66,7 @@ type PickRow = {
   fanduel_selection_id: string | null
   result: Pick['result']
   result_note: string | null
+  paid_up: boolean | null
   updated_at: string
   updated_by: string | null
 }
@@ -132,6 +133,7 @@ function pickFromRow(row: PickRow): Pick {
     fanduelSelectionId: row.fanduel_selection_id,
     result: row.result,
     resultNote: row.result_note,
+    paidUp: row.paid_up === true,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by ?? '',
   })
@@ -228,15 +230,31 @@ export async function loadLegActuals(): Promise<Record<string, number>> {
   const actuals: Record<string, number> = {}
   for (const row of data ?? []) {
     const actual = Number(row.actual)
-    if (row.pick_id && Number.isFinite(actual)) actuals[row.pick_id] = actual
+    if (row.pick_id && row.actual != null && Number.isFinite(actual)) actuals[row.pick_id] = actual
   }
   return actuals
+}
+
+export async function loadLegDisplays(): Promise<Record<string, string>> {
+  const { data, error } = await supabase.from('leg_actuals').select('pick_id, actual, display')
+  if (error) throw error
+  const displays: Record<string, string> = {}
+  for (const row of data ?? []) {
+    if (!row.pick_id) continue
+    if (typeof row.display === 'string' && row.display.trim()) {
+      displays[row.pick_id] = row.display.trim()
+      continue
+    }
+    const actual = Number(row.actual)
+    if (row.actual != null && Number.isFinite(actual)) displays[row.pick_id] = String(actual)
+  }
+  return displays
 }
 
 export async function saveRefreshedStats(
   seasonYear: number,
   seasonRows: { athlete_id: string; games: number; yards: number }[],
-  actualRows: { pick_id: string; actual: number }[],
+  actualRows: { pick_id: string; actual: number | null; display: string }[],
 ): Promise<void> {
   const { error } = await supabase.rpc('save_refreshed_stats', {
     season_year: seasonYear,
@@ -244,6 +262,20 @@ export async function saveRefreshedStats(
     actual_rows: actualRows,
   })
   if (error) throw new Error(error.message)
+}
+
+export async function saveLegActuals(
+  actualRows: { pick_id: string; actual: number | null; display: string }[],
+): Promise<void> {
+  if (actualRows.length === 0) return
+  const { error } = await supabase.rpc('save_leg_actuals', { actual_rows: actualRows })
+  if (error) throw new Error(error.message)
+}
+
+export async function deleteOwnPick(pickId: string): Promise<void> {
+  const { error, count } = await supabase.from('picks').delete({ count: 'exact' }).eq('id', pickId)
+  if (error) throw error
+  if (!count) throw new Error('The pick was not cleared.')
 }
 
 export async function saveOwnPick(pick: Pick): Promise<void> {

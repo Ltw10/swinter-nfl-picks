@@ -4,7 +4,7 @@ import { lookupEspnPlayer, teamMentioned } from '../domain/marks'
 import type { OddsGame, PickSeed } from '../domain/oddsOffers'
 import { formatResult, STAT_LABELS, type LegResult, type Side, type StatKey, type Week } from '../domain/types'
 import { formatAmerican, parseAmerican } from '../domain/odds'
-import { isCommissioner, pickBlockReason, pickFor } from '../domain/rules'
+import { canPlayerPick, isCommissioner, pickBlockReason, pickFor } from '../domain/rules'
 import { usePool } from '../store'
 import { Mark } from './Mark'
 
@@ -121,6 +121,19 @@ export function PickEditor({
         resultNote: existing?.resultNote ?? null,
       },
     })
+    setError(null)
+    onDone?.()
+  }
+
+  function clear() {
+    if (!existing) return
+    const block = canPlayerPick(state, actor.id, week, playerId)
+    if (block) {
+      setError(block)
+      return
+    }
+    if (!window.confirm('Clear this leg?')) return
+    dispatch({ type: 'clear-pick', actorId: actor.id, weekId: week.id, playerId })
     setError(null)
     onDone?.()
   }
@@ -290,6 +303,11 @@ export function PickEditor({
         <button className="btn primary" type="submit">
           Save leg
         </button>
+        {existing && (
+          <button className="btn danger" type="button" onClick={clear}>
+            Clear leg
+          </button>
+        )}
         {onDone && (
           <button className="btn" type="button" onClick={onDone}>
             Cancel

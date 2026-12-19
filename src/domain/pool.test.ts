@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { gamelogWeekStat, legActual, suggestLeg, scorerFromPlay, type ParsedGame } from './espn'
+import { formatLegActual, gamelogWeekStat, legActual, parseSummary, suggestLeg, scorerFromPlay, type ParsedGame } from './espn'
 import { fanduelLegKey, fanduelParlayUrl } from './fanduel'
 import { importSpreadsheet } from './importSpreadsheet'
 import { formatUsd, stakeCents } from './money'
 import { isOddsAllowed, parlayDecimal, payoutCentsFor } from './odds'
 import { reduce, potExcludingWeek } from './reduce'
 import { currentWeek, mondayShouldOpen, stakeBpsFor, ticketFromResults } from './rules'
-import { gradedRecord, missFeesCents, officialMisses, payoutPerPlayerCents, playerNetCents } from './standings'
+import { gradedRecord, missFeesCents, officialMisses, payoutPerPlayerCents, playerNetCents, unpaidOfficialMisses } from './standings'
 import { DEFAULT_SETTINGS } from './importSpreadsheet'
 import type { Pick, Player, PoolState, Week } from './types'
 
@@ -453,6 +453,73 @@ describe('pool rules', () => {
     expect(fixed.picks).toHaveLength(1)
   })
 
+  it('lets a player clear their own open leg, and lets an admin clear after lock', () => {
+    const open = pool()
+    open.weeks[0].status = 'open'
+    open.picks = [
+      {
+        id: 'p1',
+        weekId: 'w1',
+        playerId: 'b',
+        description: 'Chase Brown 60+ Rushing Yards Over',
+        americanOdds: -120,
+        statKey: 'rushing_yards',
+        subjectName: 'Chase Brown',
+        team: 'CIN',
+        espnAthleteId: null,
+        line: 59.5,
+        side: 'over',
+        fanduelMarketId: null,
+        fanduelSelectionId: null,
+        result: 'pending',
+        resultNote: null,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: 'b',
+      },
+    ]
+    const cleared = reduce(open, { type: 'clear-pick', actorId: 'b', weekId: 'w1', playerId: 'b' })
+    expect(cleared.picks).toHaveLength(0)
+    const other = reduce(open, { type: 'clear-pick', actorId: 'c', weekId: 'w1', playerId: 'b' })
+    expect(other.picks).toHaveLength(1)
+    const locked = { ...open, weeks: [{ ...open.weeks[0], status: 'locked' as const }] }
+    const late = reduce(locked, { type: 'clear-pick', actorId: 'b', weekId: 'w1', playerId: 'b' })
+    expect(late.picks).toHaveLength(1)
+    const admin = reduce(locked, { type: 'clear-pick', actorId: 'a', weekId: 'w1', playerId: 'b' })
+    expect(admin.picks).toHaveLength(0)
+  })
+
+  it('lets an admin mark a missed official leg paid up', () => {
+    const settled = pool()
+    settled.picks = [
+      {
+        id: 'p1',
+        weekId: 'w1',
+        playerId: 'b',
+        description: 'Chase Brown 60+ Rushing Yards Over',
+        americanOdds: -120,
+        statKey: 'rushing_yards',
+        subjectName: 'Chase Brown',
+        team: 'CIN',
+        espnAthleteId: null,
+        line: 59.5,
+        side: 'over',
+        fanduelMarketId: null,
+        fanduelSelectionId: null,
+        result: 'miss',
+        resultNote: null,
+        paidUp: false,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: 'a',
+      },
+    ]
+    const blocked = reduce(settled, { type: 'set-paid-up', actorId: 'b', weekId: 'w1', playerId: 'b', paidUp: true })
+    expect(blocked.picks[0]?.paidUp).toBe(false)
+    const paid = reduce(settled, { type: 'set-paid-up', actorId: 'a', weekId: 'w1', playerId: 'b', paidUp: true })
+    expect(paid.picks[0]?.paidUp).toBe(true)
+    expect(unpaidOfficialMisses(paid.picks, paid.weeks, 'b')).toEqual([])
+    expect(unpaidOfficialMisses(settled.picks, settled.weeks, 'b').map((week) => week.label)).toEqual(['Week 1'])
+  })
+
   it('sets the pot with a note', () => {
     const next = reduce(pool(), {
       type: 'set-pot',
@@ -489,6 +556,12 @@ describe('FanDuel and ESPN', () => {
         id: '1',
         name: 'DAL @ PHI',
         completed: true,
+        date: '2026-11-22',
+        weekday: 'Sun',
+        awayTeam: 'DAL',
+        homeTeam: 'PHI',
+        awayScore: 20,
+        homeScore: 24,
         touchdownScorers: ['Javonte Williams'],
         players: [
           {
@@ -500,6 +573,7 @@ describe('FanDuel and ESPN', () => {
             rushingYards: null,
             passingYards: null,
             passingTouchdowns: null,
+            touchdowns: 0,
           },
         ],
       },
@@ -527,7 +601,48 @@ describe('FanDuel and ESPN', () => {
     expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb' }, games)?.result).toBe('hit')
     expect(suggestLeg({ ...leg, subjectName: 'CeeDee Lamb', line: 150 }, games)?.result).toBe('miss')
     expect(legActual({ ...leg, espnAthleteId: '4241389' }, games)).toBe(110)
-    expect(legActual({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'CeeDee Lamb' }, games)).toBeNull()
+    expect(legActual({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'CeeDee Lamb' }, games)).toBe(0)
+    expect(formatLegActual({ ...leg, espnAthleteId: '4241389' }, games)).toBe('110')
+    expect(formatLegActual({ ...leg, statKey: 'anytime_td', side: 'yes', line: null, subjectName: 'CeeDee Lamb' }, games)).toBe('0')
+    expect(
+      formatLegActual(
+        { ...leg, statKey: 'spread', subjectName: null, team: 'DAL', line: -1.5, side: null, description: 'Dallas Cowboys -1.5 Spread' },
+        games,
+      ),
+    ).toBe('DAL 20, PHI 24')
+    expect(
+      formatLegActual(
+        {
+          ...leg,
+          statKey: 'total',
+          subjectName: 'Dallas Cowboys at Philadelphia Eagles',
+          team: null,
+          line: 47.5,
+          side: 'over',
+          description: 'Dallas Cowboys at Philadelphia Eagles 47.5 Over/Under Over',
+        },
+        games,
+      ),
+    ).toBe('44')
+    expect(
+      parseSummary({
+        header: {
+          competitions: [
+            {
+              id: '401',
+              date: '2026-09-13T17:00Z',
+              status: { type: { completed: true } },
+              competitors: [
+                { homeAway: 'away', score: '36', team: { abbreviation: 'BUF' } },
+                { homeAway: 'home', score: '31', team: { abbreviation: 'HOU' } },
+              ],
+            },
+          ],
+        },
+        boxscore: { players: [] },
+        scoringPlays: [{ type: { abbreviation: 'TD' }, text: 'Josh Allen 21 Yd Rush (Tyler Bass Kick)' }],
+      }),
+    ).toMatchObject({ awayTeam: 'BUF', homeTeam: 'HOU', awayScore: 36, homeScore: 31, weekday: 'Sun' })
     expect(
       gamelogWeekStat(
         {

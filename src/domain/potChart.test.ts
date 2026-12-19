@@ -1,10 +1,19 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { importSpreadsheet } from './importSpreadsheet'
+import { stakeCents } from './money'
+import { payoutCentsFor } from './odds'
 import { buildPotSeries } from './potChart'
 import type { PoolState } from './types'
 
 const csv = readFileSync(new URL('../../Swinter Picks Pool 2026 - Sheet1.csv', import.meta.url), 'utf8')
+
+function withSavedOdds(state: PoolState, oddsByLabel: Record<string, number>): PoolState {
+  return {
+    ...state,
+    weeks: state.weeks.map((week) => (oddsByLabel[week.label] != null ? { ...week, settledOdds: oddsByLabel[week.label] } : week)),
+  }
+}
 
 describe('pot chart', () => {
   const state = importSpreadsheet(csv)
@@ -19,13 +28,25 @@ describe('pot chart', () => {
     expect(series.filter((point) => point.oneLeg).map((point) => point.label)).toEqual(['Week 4', 'Week 8', 'Week 14'])
   })
 
-  it('puts the stake back and leaves out the five dollars on those weeks', () => {
+  it('puts the stake back and leaves out the five dollars when a one-leg week has no saved odds', () => {
     const week4 = series.find((point) => point.label === 'Week 4')
     const week8 = series.find((point) => point.label === 'Week 8')
     const week14 = series.find((point) => point.label === 'Week 14')
     expect(week4).toMatchObject({ potCents: 8741, altCents: 9695 })
     expect(week8).toMatchObject({ potCents: 8321, altCents: 10155 })
     expect(week14).toMatchObject({ potCents: 9343, altCents: 9343 + 954 + 880 + 1116 })
+  })
+
+  it('pays the saved odds on a one-leg week, then bets 15% of that pot', () => {
+    const priced = withSavedOdds(state, { 'Week 4': 3028, 'Week 8': 4579, 'Week 14': 2437 })
+    const pricedSeries = buildPotSeries(priced, csv)
+    const week4 = pricedSeries.find((point) => point.label === 'Week 4')
+    const week5 = pricedSeries.find((point) => point.label === 'Week 5')
+    const payout = payoutCentsFor(1454, 3028)
+    expect(week4).toMatchObject({ oneLeg: true, potCents: 8741, altCents: 9695 - 1454 + payout })
+    const week5Stake = stakeCents(week4?.altCents ?? 0, 1500)
+    expect(week5?.altCents).toBe((week4?.altCents ?? 0) - week5Stake + 1500)
+    expect(pricedSeries.at(-1)?.altCents).toBeGreaterThan(pricedSeries.at(-1)?.potCents ?? 0)
   })
 
   it('uses saved parlay odds when a settled week lost by one leg', () => {

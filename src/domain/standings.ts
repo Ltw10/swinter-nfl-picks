@@ -31,6 +31,21 @@ export function officialMisses(picks: Pick[], weeks: Week[], player: Player): nu
   return gradedRecord(picks, weeks, player.id, 'official').losses
 }
 
+/** Official-week misses still waiting on the $5 payment. Specials do not charge that fee. */
+export function unpaidOfficialMisses(picks: Pick[], weeks: Week[], playerId: string): Week[] {
+  const official = weeks
+    .filter((week) => week.type === 'official' && week.status !== 'void')
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+  return official.filter((week) => {
+    const pick = picks.find((item) => item.weekId === week.id && item.playerId === playerId)
+    return pick?.result === 'miss' && pick.paidUp !== true
+  })
+}
+
+export function missNeedsPayment(week: Week, pick: Pick | undefined): boolean {
+  return Boolean(pick && week.type === 'official' && week.status !== 'void' && pick.result === 'miss')
+}
+
 export function playerNetCents(payoutCents: number, buyInCents: number, missFeeCents: number, misses: number): number {
   return payoutCents - buyInCents - missFeeCents * misses
 }

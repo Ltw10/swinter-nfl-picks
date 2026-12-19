@@ -7,8 +7,11 @@ import { SettlePanel } from '../components/SettlePanel'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican, payoutCentsFor } from '../domain/odds'
 import { canPlayerPick, currentWeek, isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
+import { missNeedsPayment } from '../domain/standings'
 import { dateLabelForWeek, formatSlateDates, isNumberedWeek, isOpeningDay, knownOpener, knownSunday } from '../domain/weekDates'
 import { markForPick } from '../domain/marks'
+import { fetchGamesForSlate, savedActualRows } from '../domain/espn'
+import { loadLegDisplays, saveLegActuals } from '../db'
 import { formatResult, type Pick } from '../domain/types'
 import { Mark } from '../components/Mark'
 import { fanduelLegKey } from '../domain/fanduel'
@@ -37,6 +40,7 @@ export function WeekPage() {
   const [locking, setLocking] = useState(false)
   const [lockNote, setLockNote] = useState<string | null>(null)
   const [slateDate, setSlateDate] = useState<string | null>(null)
+  const [displays, setDisplays] = useState<Record<string, string>>({})
   const lockingRef = useRef(false)
   const commissioner = isCommissioner(state, actor.id)
 
@@ -96,6 +100,45 @@ export function WeekPage() {
       alive = false
     }
   }, [week, state.picks, state.settings.seasonName])
+
+  useEffect(() => {
+    if (!week) {
+      setDisplays({})
+      return
+    }
+    const seasonYear = Number(state.settings.seasonName) || 2026
+    const weekPicks = state.picks.filter((pick) => pick.weekId === week.id)
+    let alive = true
+    void (async () => {
+      let saved: Record<string, string> = {}
+      try {
+        saved = await loadLegDisplays()
+      } catch {
+        saved = {}
+      }
+      if (!alive) return
+      setDisplays(saved)
+      const missing = weekPicks.filter((pick) => pick.statKey && !saved[pick.id])
+      if (missing.length === 0) return
+      try {
+        const games = await fetchGamesForSlate(week, state.picks, seasonYear)
+        if (!alive) return
+        const rows = savedActualRows(weekPicks, games)
+        if (rows.length === 0) return
+        setDisplays((current) => {
+          const next = { ...current }
+          for (const row of rows) next[row.pick_id] = row.display
+          return next
+        })
+        if (commissioner) await saveLegActuals(rows.filter((row) => !saved[row.pick_id]))
+      } catch {
+        // Keep any saved values already on screen.
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [week, state.picks, state.settings.seasonName, commissioner])
 
   useEffect(() => {
     if (!modal) return
@@ -318,8 +361,10 @@ export function WeekPage() {
             <tr>
               <th>Player</th>
               <th>Leg</th>
+              <th>Actual</th>
               <th>Odds</th>
               <th>Result</th>
+              <th className="paid-col">Paid Up</th>
             </tr>
           </thead>
           <tbody>
@@ -327,8 +372,9 @@ export function WeekPage() {
               const pick = state.picks.find((item) => item.weekId === week.id && item.playerId === player.id)
               const eligible = !week.eligiblePlayerIds || week.eligiblePlayerIds.includes(player.id)
               const canEdit = canPlayerPick(state, actor.id, week, player.id) == null
+              const resultClass = pick?.result === 'hit' ? 'row-hit' : pick?.result === 'miss' ? 'row-miss' : ''
               return (
-                <tr key={player.id} className={chosenId === player.id ? 'is-selected' : undefined}>
+                <tr key={player.id} className={[chosenId === player.id ? 'is-selected' : '', resultClass].filter(Boolean).join(' ') || undefined}>
                   <td>
                     {canEdit ? (
                       <button
@@ -366,8 +412,32 @@ export function WeekPage() {
                       <PickFace pick={pick} />
                     )}
                   </td>
+                  <td className="odds">{pick ? (displays[pick.id] ?? '—') : '—'}</td>
                   <td className="odds">{pick?.americanOdds != null ? formatAmerican(pick.americanOdds) : '—'}</td>
                   <td>{pick ? formatResult(pick.result) : '—'}</td>
+                  <td className="paid-col">
+                    {missNeedsPayment(week, pick) ? (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={pick?.paidUp === true}
+                          disabled={!commissioner}
+                          aria-label={`${player.name} paid up`}
+                          onChange={(event) =>
+                            dispatch({
+                              type: 'set-paid-up',
+                              actorId: actor.id,
+                              weekId: week.id,
+                              playerId: player.id,
+                              paidUp: event.target.checked,
+                            })
+                          }
+                        />
+                      </label>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                 </tr>
               )
             })}

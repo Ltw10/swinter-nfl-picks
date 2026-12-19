@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import fanduelLogo from './assets/fanduel.svg'
 import nflLogo from './assets/nfl.svg'
 import { isCommissioner } from './domain/rules'
@@ -33,10 +33,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <header className="topbar">
-        <div className="brand">
+        <Link className="brand" to="/">
           <strong>Swinter NFL Picks</strong>
           <span>{state.settings.seasonName}</span>
-        </div>
+        </Link>
         <div className="brand-marks">
           <img src={nflLogo} alt="NFL" />
           <img src={fanduelLogo} alt="FanDuel" />

@@ -89,6 +89,8 @@ export interface Pick {
   fanduelSelectionId: string | null
   result: LegResult
   resultNote: string | null
+  /** Admin marked the $5 miss fee as received. */
+  paidUp?: boolean
   updatedAt: string
   updatedBy: string
 }
@@ -146,6 +148,8 @@ export interface PickInput {
 
 export type Action =
   | { type: 'save-pick'; actorId: string; at: string; pick: PickInput }
+  | { type: 'clear-pick'; actorId: string; weekId: string; playerId: string }
+  | { type: 'set-paid-up'; actorId: string; weekId: string; playerId: string; paidUp: boolean }
   | { type: 'save-grades'; actorId: string; weekId: string; grades: GradeInput[] }
   | { type: 'save-ticket-odds'; actorId: string; weekId: string; odds: number }
   | {
