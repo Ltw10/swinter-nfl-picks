@@ -1,10 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Swinter NFL Picks">
   <rect width="64" height="64" rx="16" fill="#0c6b56"/>
-  <ellipse cx="30" cy="31" rx="22" ry="13.5" transform="rotate(-32 30 31)" fill="#f4fff9"/>
-  <path d="M16.8 40.6c6.8 5.4 16.8 6.2 24.8 1.2" fill="none" stroke="#0f9f6e" stroke-width="1.6" stroke-linecap="round"/>
-  <path d="M18.4 22.2c7.4-5.8 18.2-6.4 26.2-1.2" fill="none" stroke="#0f9f6e" stroke-width="1.6" stroke-linecap="round"/>
-  <path d="M24.2 24.8 39.6 37.6" fill="none" stroke="#123028" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M27.4 31.9 31.8 26.7M29.7 33.8 34.1 28.6M32.0 35.7 36.4 30.5" fill="none" stroke="#123028" stroke-width="1.8" stroke-linecap="round"/>
-  <circle cx="48.5" cy="48.5" r="12" fill="#0f9f6e" stroke="#f4fff9" stroke-width="2.4"/>
-  <path d="M43.2 48.6 46.8 52.2 54.2 44.4" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <clipPath id="ball">
+      <path d="M4.2 30.2 15.4 18.4C22 14.2 27.2 12.8 32.4 12.8c5.2 0 10.4 1.4 17 5.6L59.4 30.2 48.2 42C41.6 46.2 36.4 47.6 32.4 47.6c-5.2 0-10.4-1.4-17-5.6Z"/>
+    </clipPath>
+  </defs>
+  <g transform="translate(-3.4 -2.2) rotate(-28 32 30)">
+    <path d="M4.2 30.2 15.4 18.4C22 14.2 27.2 12.8 32.4 12.8c5.2 0 10.4 1.4 17 5.6L59.4 30.2 48.2 42C41.6 46.2 36.4 47.6 32.4 47.6c-5.2 0-10.4-1.4-17-5.6Z" fill="#c47a3a"/>
+    <g clip-path="url(#ball)">
+      <path d="M14.4 15.6c-1.8 9.4-1.8 19.8 0 29.2" fill="none" stroke="#fff6ea" stroke-width="2.15" stroke-linecap="round"/>
+      <path d="M17.6 14.6c-2 10.2-2 21 0 31.2" fill="none" stroke="#fff6ea" stroke-width="1.15" stroke-linecap="round"/>
+      <path d="M47.2 14.6c2 10.2 2 21 0 31.2" fill="none" stroke="#fff6ea" stroke-width="1.15" stroke-linecap="round"/>
+      <path d="M50.4 15.6c1.8 9.4 1.8 19.8 0 29.2" fill="none" stroke="#fff6ea" stroke-width="2.15" stroke-linecap="round"/>
+      <path d="M25.8 30.2h13.2" fill="none" stroke="#fff6ea" stroke-width="1.75" stroke-linecap="round"/>
+      <path d="M28 27.5v5.4M30.8 27.5v5.4M33.6 27.5v5.4M36.4 27.5v5.4" fill="none" stroke="#fff6ea" stroke-width="1.55" stroke-linecap="round"/>
+    </g>
+    <path d="M4.2 30.2 15.4 18.4C22 14.2 27.2 12.8 32.4 12.8c5.2 0 10.4 1.4 17 5.6L59.4 30.2 48.2 42C41.6 46.2 36.4 47.6 32.4 47.6c-5.2 0-10.4-1.4-17-5.6Z" fill="none" stroke="#8a4e22" stroke-width="1.15" stroke-linejoin="round"/>
+  </g>
+  <circle cx="50.2" cy="50.2" r="9.4" fill="#0f9f6e" stroke="#f4fff9" stroke-width="2"/>
+  <path d="M46.2 50.3 48.9 53 54.6 47" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

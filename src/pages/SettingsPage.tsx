@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { saveRefreshedStats } from '../db'
+import { supabase } from '../supabase'
 import { centsToDollarInput, dollarsToCents, formatUsd, potCents } from '../domain/money'
 import { collectRefreshedStats } from '../domain/refreshStats'
 import { isCommissioner } from '../domain/rules'
@@ -27,6 +28,9 @@ export function SettingsPage() {
   const [specialLabel, setSpecialLabel] = useState('')
   const [specialStake, setSpecialStake] = useState(String(state.settings.mondayStakeBps / 100))
   const [refreshing, setRefreshing] = useState(false)
+  const [nextPassword, setNextPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [savingPassword, setSavingPassword] = useState(false)
 
   function saveRules() {
     const buyInCents = dollarsToCents(buyIn)
@@ -70,6 +74,28 @@ export function SettingsPage() {
     dispatch({ type: 'set-pot', actorId: actor.id, at: new Date().toISOString(), amountCents: amount, note: potNote.trim() })
     setPotNote('')
     setMessage('Pot updated.')
+  }
+
+  async function savePassword(event: React.FormEvent) {
+    event.preventDefault()
+    if (nextPassword.length < 8) {
+      setMessage('Use a password of at least 8 characters.')
+      return
+    }
+    if (nextPassword !== confirmPassword) {
+      setMessage('The two passwords do not match.')
+      return
+    }
+    setSavingPassword(true)
+    const { error } = await supabase.auth.updateUser({ password: nextPassword })
+    setSavingPassword(false)
+    if (error) {
+      setMessage(error.message)
+      return
+    }
+    setNextPassword('')
+    setConfirmPassword('')
+    setMessage('Password saved. Use it the next time you sign in.')
   }
 
   return (
@@ -118,6 +144,36 @@ export function SettingsPage() {
             Save rules
           </button>
         )}
+      </section>
+
+      <section className="card">
+        <h2>Password</h2>
+        <p className="tiny">Save a password for this signed-in account. The next sign-in can use it instead of an email code.</p>
+        <form className="fields" onSubmit={(event) => void savePassword(event)}>
+          <label className="field">
+            New password
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={nextPassword}
+              onChange={(event) => setNextPassword(event.target.value)}
+              required
+            />
+          </label>
+          <label className="field">
+            Confirm password
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              required
+            />
+          </label>
+          <button className="btn" type="submit" disabled={savingPassword}>
+            {savingPassword ? 'Saving…' : 'Save password'}
+          </button>
+        </form>
       </section>
 
       {commissioner && (

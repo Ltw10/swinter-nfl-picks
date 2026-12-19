@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useReducer, useRef, useState, type Dispatch, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AuthScreen } from './AuthScreen'
+import { clearPasswordRequirement, passwordRequiredFor } from './authPassword'
 import { claimSession, loadPool, saveOwnPick, savePool } from './db'
+import { SetPasswordScreen } from './SetPasswordScreen'
 import { DEFAULT_SETTINGS } from './domain/importSpreadsheet'
 import { reduce } from './domain/reduce'
 import type { Action, Player, PoolState } from './domain/types'
@@ -40,6 +42,7 @@ export function PoolProvider({ children }: { children: ReactNode }) {
   const [sessionPlayerId, setSessionPlayerId] = useState<string | null>(null)
   const [gateError, setGateError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [passwordGate, setPasswordGate] = useState(0)
   const stateRef = useRef(state)
   const sessionPlayerRef = useRef<Player | null>(null)
   const tail = useRef(Promise.resolve())
@@ -134,7 +137,19 @@ export function PoolProvider({ children }: { children: ReactNode }) {
   }
 
   const signOut = () => {
+    clearPasswordRequirement()
     void supabase.auth.signOut()
+  }
+
+  if (session && passwordRequiredFor(session.user.id)) {
+    return (
+      <SetPasswordScreen
+        key={passwordGate}
+        email={session.user.email ?? null}
+        onSaved={() => setPasswordGate((value) => value + 1)}
+        onSignOut={signOut}
+      />
+    )
   }
 
   if (status !== 'ready' || !actor) {

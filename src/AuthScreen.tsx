@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { AuthFrame } from './AuthFrame'
+import { beginCodeSignIn, clearPasswordRequirement, requirePasswordAfterCode } from './authPassword'
 import { supabase } from './supabase'
 
 export function AuthScreen({
@@ -15,45 +17,101 @@ export function AuthScreen({
   onSignOut: () => void
 }) {
   const [address, setAddress] = useState('')
+  const [password, setPassword] = useState('')
   const [otp, setOtp] = useState('')
-  const [sent, setSent] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [useCode, setUseCode] = useState(false)
+  const [codeSent, setCodeSent] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
   const message = localError ?? error
 
-  async function send(event: React.FormEvent) {
+  async function signIn(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setLocalError(null)
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: address.trim(),
+      password,
+    })
+    setBusy(false)
+    if (signInError) setLocalError(signInError.message)
+    else clearPasswordRequirement()
+  }
+
+  async function createAccount(event: React.FormEvent) {
+    event.preventDefault()
+    if (password.length < 8) {
+      setLocalError('Use a password of at least 8 characters.')
+      return
+    }
+    setBusy(true)
+    setLocalError(null)
+    const { data, error: signUpError } = await supabase.auth.signUp({
+      email: address.trim(),
+      password,
+    })
+    setBusy(false)
+    if (signUpError) {
+      setLocalError(signUpError.message)
+      return
+    }
+    clearPasswordRequirement()
+    if (!data.session) {
+      setConfirming(true)
+      setLocalError('Check your email for a one-time code to finish creating the account. After that, sign in with the password.')
+    }
+  }
+
+  async function confirmSignup(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setLocalError(null)
+    const { error: verifyError } = await supabase.auth.verifyOtp({
+      email: address.trim(),
+      token: otp.trim(),
+      type: 'signup',
+    })
+    setBusy(false)
+    if (verifyError) setLocalError(verifyError.message)
+    else clearPasswordRequirement()
+  }
+
+  async function sendCode(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
     setLocalError(null)
     const { error: sendError } = await supabase.auth.signInWithOtp({
       email: address.trim(),
-      options: { shouldCreateUser: true },
+      options: { shouldCreateUser: false },
     })
     setBusy(false)
     if (sendError) {
       setLocalError(sendError.message)
       return
     }
-    setSent(true)
+    setCodeSent(true)
   }
 
-  async function verify(event: React.FormEvent) {
+  async function verifyCode(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
     setLocalError(null)
-    const emailAddress = address.trim()
-    const token = otp.trim()
-    const typed = await supabase.auth.verifyOtp({ email: emailAddress, token, type: 'email' })
-    if (typed.error) {
-      const signup = await supabase.auth.verifyOtp({ email: emailAddress, token, type: 'signup' })
-      if (signup.error) {
-        setLocalError(typed.error.message)
-        setBusy(false)
-        return
-      }
-    }
+    beginCodeSignIn()
+    const { data, error: verifyError } = await supabase.auth.verifyOtp({
+      email: address.trim(),
+      token: otp.trim(),
+      type: 'email',
+    })
     setBusy(false)
+    if (verifyError) {
+      clearPasswordRequirement()
+      setLocalError(verifyError.message)
+      return
+    }
+    if (data.user) requirePasswordAfterCode(data.user.id)
   }
 
   async function claim(event: React.FormEvent) {
@@ -69,14 +127,53 @@ export function AuthScreen({
     }
   }
 
+  const heading =
+    mode === 'booting'
+      ? 'Loading the pool'
+      : confirming
+        ? 'Confirm your account'
+        : useCode
+          ? 'Sign in with a code'
+          : creating
+            ? 'Create an account'
+            : mode === 'unlinked'
+              ? 'Link your account'
+              : 'Sign in'
+
+  const lede =
+    mode === 'booting'
+      ? 'Checking your sign-in…'
+      : confirming
+        ? 'Enter the one-time code from your email. After that, sign in with your password.'
+        : useCode
+          ? 'After the code, you will set a password for the next sign-in.'
+          : creating
+            ? 'Use the email a commissioner saved on the roster. The password needs at least 8 characters.'
+            : mode === 'unlinked'
+              ? `Signed in as ${email}. Ask a commissioner to save this email on your player row, then sign in again.`
+              : 'Use the email and password for your pool account.'
+
   return (
-    <main className="page">
-      <h1>Swinter pool</h1>
-      {mode === 'booting' && <p className="lede">Loading the pool…</p>}
-      {mode === 'signed-out' && (
-        <>
-          <p className="lede">Sign in with the six-digit code from your email. The first commissioner uses the setup code after that.</p>
-          <form className="card stack" onSubmit={sent ? verify : send}>
+    <AuthFrame heading={heading} lede={lede}>
+        {mode === 'signed-out' && confirming && (
+          <form className="auth-form" onSubmit={confirmSignup}>
+            <label className="field">
+              Code
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={otp}
+                onChange={(event) => setOtp(event.target.value)}
+                required
+              />
+            </label>
+            <button className="btn primary" type="submit" disabled={busy}>
+              Finish account
+            </button>
+          </form>
+        )}
+        {mode === 'signed-out' && !confirming && useCode && (
+          <form className="auth-form" onSubmit={codeSent ? verifyCode : sendCode}>
             <label className="field">
               Email
               <input
@@ -87,7 +184,7 @@ export function AuthScreen({
                 required
               />
             </label>
-            {sent && (
+            {codeSent && (
               <label className="field">
                 Code
                 <input
@@ -100,34 +197,90 @@ export function AuthScreen({
               </label>
             )}
             <button className="btn primary" type="submit" disabled={busy}>
-              {sent ? 'Sign in' : 'Email me a code'}
+              {codeSent ? 'Sign in' : 'Email me a code'}
             </button>
-            {sent && <p className="tiny">The code expires in an hour. Requesting another one waits a minute.</p>}
+            <div className="auth-links">
+              <button
+                className="auth-link"
+                type="button"
+                onClick={() => {
+                  setUseCode(false)
+                  setCodeSent(false)
+                  setLocalError(null)
+                }}
+              >
+                Use a password
+              </button>
+            </div>
           </form>
-        </>
-      )}
-      {mode === 'unlinked' && (
-        <>
-          <p className="lede">
-            Signed in as {email}. This account is not on the roster yet. Enter the setup code to take the commissioner seat, or ask a commissioner to save your email on your player row and sign in again.
-          </p>
-          <form className="card stack" onSubmit={claim}>
+        )}
+        {mode === 'signed-out' && !confirming && !useCode && (
+          <form className="auth-form" onSubmit={creating ? createAccount : signIn}>
+            <label className="field">
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                required
+              />
+            </label>
+            <label className="field">
+              Password
+              <input
+                type="password"
+                autoComplete={creating ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                minLength={creating ? 8 : undefined}
+                required
+              />
+            </label>
+            <button className="btn primary" type="submit" disabled={busy}>
+              {creating ? 'Create account' : 'Sign in'}
+            </button>
+            <div className="auth-links">
+              <button
+                className="auth-link"
+                type="button"
+                onClick={() => {
+                  setCreating((value) => !value)
+                  setLocalError(null)
+                }}
+              >
+                {creating ? 'I already have a password' : 'Create an account'}
+              </button>
+              <button
+                className="auth-link"
+                type="button"
+                onClick={() => {
+                  setUseCode(true)
+                  setLocalError(null)
+                }}
+              >
+                Use an email code
+              </button>
+            </div>
+          </form>
+        )}
+        {mode === 'unlinked' && (
+          <form className="auth-form" onSubmit={claim}>
             <label className="field">
               Setup code
-              <input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" required />
+              <input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" />
             </label>
-            <div className="row">
-              <button className="btn primary" type="submit" disabled={busy}>
-                Link my account
-              </button>
-              <button className="btn" type="button" onClick={onSignOut}>
+            <button className="btn primary" type="submit" disabled={busy || !code.trim()}>
+              Link my account
+            </button>
+            <div className="auth-links">
+              <button className="auth-link" type="button" onClick={onSignOut}>
                 Sign out
               </button>
             </div>
           </form>
-        </>
-      )}
-      {message && <p className="note">{message}</p>}
-    </main>
+        )}
+        {message && <p className="note">{message}</p>}
+    </AuthFrame>
   )
 }
