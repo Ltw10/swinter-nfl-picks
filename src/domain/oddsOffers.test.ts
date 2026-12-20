@@ -6,12 +6,16 @@ import {
   lineNeedsSideChoice,
   linesForSelection,
   offersFromBook,
+  marketsForStat,
   pickSubjects,
+  PLAYER_PROP_STATS,
   searchOffers,
   searchSubjects,
   seedFromOffer,
-  statsForSubject,
+  statsForPickSubject,
+  TEAM_BET_STATS,
   type OddsGame,
+  type PickSubject,
 } from './oddsOffers'
 
 const game: OddsGame = {
@@ -95,6 +99,7 @@ describe('FanDuel lines become a pick', () => {
       side: 'over',
       fanduelMarketId: '42.100',
       fanduelSelectionId: '9001',
+      espnAthleteId: null,
     })
     expect(offers.find((offer) => offer.statKey === 'anytime_td')?.label).toBe('Kyren Williams Anytime Touchdown')
     expect(offers.find((offer) => offer.statKey === 'spread')?.label).toBe('Arizona Cardinals +16.5 Spread')
@@ -110,17 +115,37 @@ describe('FanDuel lines become a pick', () => {
     const subjects = pickSubjects(offers)
     expect(searchSubjects(subjects, 'puka').map((subject) => subject.label)).toEqual(['Puka Nacua'])
     expect(searchSubjects(subjects, 'rams').map((subject) => subject.label)).toContain('Los Angeles Rams')
-    const puka = subjects.find((subject) => subject.label === 'Puka Nacua')!
-    expect(statsForSubject(offers, puka.key)).toEqual(['receiving_yards'])
-    expect(linesForSelection(offers, puka.key, 'receiving_yards')).toEqual([69.5, 89.5])
-    expect(lineNeedsSideChoice(offers, puka.key, 'receiving_yards', 69.5)).toBe(true)
-    expect(lineNeedsSideChoice(offers, puka.key, 'receiving_yards', 89.5)).toBe(false)
+    const puka: PickSubject = {
+      key: 'player:puka',
+      label: 'Puka Nacua',
+      detail: 'Los Angeles Rams',
+      searchText: 'puka nacua',
+      kind: 'player',
+      team: 'LAR',
+      athleteId: '123',
+    }
+    expect(statsForPickSubject(puka)).toEqual(PLAYER_PROP_STATS)
+    expect(statsForPickSubject(puka)).toEqual(expect.arrayContaining(['rush_rec_yards', 'passing_tds']))
+    expect(linesForSelection(offers, puka, 'receiving_yards')).toEqual([69.5, 89.5])
+    expect(lineNeedsSideChoice(offers, puka, 'receiving_yards', 69.5)).toBe(true)
+    expect(lineNeedsSideChoice(offers, puka, 'receiving_yards', 89.5)).toBe(false)
+    expect(seedFromOffer(offers.find((offer) => offer.label === 'Puka Nacua 70+ Receiving Yards Over')!, puka).espnAthleteId).toBe('123')
     expect(formatChoiceLine('receiving_yards', 69.5, { over: true, under: true })).toBe('69.5')
     expect(formatChoiceLine('receiving_yards', 24.5, { over: true, under: false })).toBe('25+')
     expect(formatChoiceLine('receiving_yards', 31.5, { over: true, under: false })).toBe('31.5')
     expect(formatChoiceLine('spread', 16.5)).toBe('+16.5')
-    const rams = subjects.find((subject) => subject.label === 'Los Angeles Rams')!
-    expect(statsForSubject(offers, rams.key)).toEqual(['moneyline'])
+    const rams: PickSubject = {
+      key: 'team:LAR',
+      label: 'Los Angeles Rams',
+      detail: 'Team',
+      searchText: 'los angeles rams',
+      kind: 'team',
+      team: 'LAR',
+      athleteId: null,
+    }
+    expect(statsForPickSubject(rams)).toEqual(TEAM_BET_STATS)
+    expect(marketsForStat('receiving_yards')).toEqual(['player_reception_yds', 'player_reception_yds_alternate'])
+    expect(marketsForStat('anytime_td')).toEqual(['player_anytime_td'])
     expect(searchOffers(offers, '')).toEqual([])
   })
 

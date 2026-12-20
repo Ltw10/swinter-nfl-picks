@@ -26,6 +26,28 @@ export function stakeCents(potCents: number, bps: number): number {
   return Math.round((potCents * bps) / 10000)
 }
 
+/** FanDuel Bet Protect is 3% of the wager, charged on top of the stake. */
+export const BET_PROTECT_BPS = 300
+
+export function betProtectFeeCents(wagerCents: number): number {
+  return Math.round((wagerCents * BET_PROTECT_BPS) / 10000)
+}
+
+export function weekCostCents(wagerCents: number): number {
+  return wagerCents + betProtectFeeCents(wagerCents)
+}
+
+/** Largest FanDuel wager whose stake plus the 3% protect fee stays inside the week budget. */
+export function fanduelWagerCents(budgetCents: number): number {
+  if (budgetCents <= 0) return 0
+  const estimate = Math.round(budgetCents / (1 + BET_PROTECT_BPS / 10000))
+  let best = 0
+  for (let wager = Math.max(0, estimate - 3); wager <= estimate + 3; wager += 1) {
+    if (weekCostCents(wager) <= budgetCents) best = wager
+  }
+  return best
+}
+
 export function potCents(entries: { amountCents: number }[]): number {
   return entries.reduce((sum, entry) => sum + entry.amountCents, 0)
 }

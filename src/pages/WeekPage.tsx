@@ -4,7 +4,7 @@ import { MakePick } from '../components/MakePick'
 import { PickEditor } from '../components/PickEditor'
 import type { OddsGame, PickSeed } from '../domain/oddsOffers'
 import { SettlePanel } from '../components/SettlePanel'
-import { formatUsd, potCents, stakeCents } from '../domain/money'
+import { fanduelWagerCents, formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican, payoutCentsFor } from '../domain/odds'
 import { canPlayerPick, currentWeek, isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
 import { missNeedsPayment } from '../domain/standings'
@@ -168,7 +168,8 @@ export function WeekPage() {
 
   const pot = potCents(state.ledger)
   const stake = week.settledStakeCents ?? (week.status === 'settled' ? null : stakeCents(pot, stakeBpsFor(week, state.settings)))
-  const winningTotal = week.settledOdds != null && stake != null ? payoutCentsFor(stake, week.settledOdds) : null
+  const winningStake = stake == null ? null : week.ledgerMode === 'sheet' ? stake : fanduelWagerCents(stake)
+  const winningTotal = week.settledOdds != null && winningStake != null ? payoutCentsFor(winningStake, week.settledOdds) : null
   const ticketPlayers = state.players.filter((player) => {
     if (!player.active) return false
     if (week.type === 'official') return true
@@ -445,7 +446,7 @@ export function WeekPage() {
           </tbody>
         </table>
       </div>
-      {commissioner && week.status !== 'scheduled' && week.status !== 'void' && <SettlePanel key={week.id} week={week} />}
+      {week.status !== 'scheduled' && week.status !== 'void' && <SettlePanel key={week.id} week={week} />}
     </>
   )
 }

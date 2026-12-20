@@ -45,7 +45,7 @@ export function PickEditor({
   const commissioner = isCommissioner(state, actor.id)
   const canGrade = commissioner && !onBack
   const [lookedUpId, setLookedUpId] = useState<string | null>(null)
-  const espnAthleteId = athleteIdFor(description, subjectName, existing ?? null, team) ?? lookedUpId
+  const espnAthleteId = seed?.espnAthleteId || (athleteIdFor(description, subjectName, existing ?? null, team) ?? lookedUpId)
   const gameTeams = game ? [teamAbbreviation(game.awayTeam), teamAbbreviation(game.homeTeam)].filter((item): item is string => Boolean(item)) : null
 
   useEffect(() => {

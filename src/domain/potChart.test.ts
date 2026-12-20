@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { importSpreadsheet } from './importSpreadsheet'
-import { stakeCents } from './money'
+import { fanduelWagerCents, stakeCents } from './money'
 import { payoutCentsFor } from './odds'
 import { buildPotSeries } from './potChart'
 import type { PoolState } from './types'
@@ -79,7 +79,7 @@ describe('pot chart', () => {
     expect(extra).toMatchObject({ oneLeg: true, potCents: 9343 - 1000 + 500, altCents: expect.any(Number) })
     const previous = buildPotSeries(settled, csv)
     const before = previous[previous.findIndex((point) => point.label === 'Extra') - 1]
-    expect(extra && before && extra.altCents - before.altCents).toBe(-1000 + 2000)
+    expect(extra && before && extra.altCents - before.altCents).toBe(-1000 + payoutCentsFor(fanduelWagerCents(1000), 100))
   })
 
   it('adds an app week from the 15% stake and $5 misses', () => {

@@ -27,7 +27,7 @@ export interface FanDuelLeg {
 }
 
 async function callOdds<T>(
-  body: { action: 'games' } | { action: 'game'; eventId: string } | { action: 'refresh'; legs: FanDuelLeg[] },
+  body: { action: 'games' } | { action: 'game'; eventId: string; markets: string[] } | { action: 'refresh'; legs: FanDuelLeg[] },
 ): Promise<T> {
   const { data, error } = await supabase.functions.invoke('odds', { body })
   if (error) throw new Error('The FanDuel lines could not be loaded.')
@@ -40,8 +40,11 @@ export function loadOddsGames(): Promise<OddsGame[]> {
   return callOdds<GamesResponse>({ action: 'games' }).then((payload) => payload.games ?? [])
 }
 
-export async function loadOddsGame(eventId: string): Promise<{ game: OddsGame; offers: OddsOffer[]; cached: boolean; fetchedAt: string | null }> {
-  const payload = await callOdds<GameResponse>({ action: 'game', eventId })
+export async function loadOddsGame(
+  eventId: string,
+  markets: string[],
+): Promise<{ game: OddsGame; offers: OddsOffer[]; cached: boolean; fetchedAt: string | null }> {
+  const payload = await callOdds<GameResponse>({ action: 'game', eventId, markets })
   if (!payload.game) throw new Error('That game is no longer listed.')
   return {
     game: payload.game,

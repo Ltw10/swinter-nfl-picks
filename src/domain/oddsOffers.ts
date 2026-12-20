@@ -1,4 +1,5 @@
 import { catalogTeam, espnIdForPlayerName, formatPickDescription, formatPropLine, TEAM_NAMES, teamAbbreviation } from './knownAthletes'
+import { namesFuzzyMatch } from './names'
 import { STAT_LABELS, type Side, type StatKey } from './types'
 
 /** Markets this pool can grade. Alternate keys cover the 70+ and 5+ lines. */
@@ -22,6 +23,33 @@ export const ODDS_MARKETS = [
   'player_rush_reception_yds_alternate',
   'player_anytime_td',
 ] as const
+
+/** Yard, catch, and touchdown bets shown after a player is chosen. Odds load after that choice. */
+export const PLAYER_PROP_STATS: StatKey[] = [
+  'passing_yards',
+  'passing_tds',
+  'rushing_yards',
+  'rush_rec_yards',
+  'receiving_yards',
+  'receptions',
+  'anytime_td',
+]
+
+/** Team and game bets shown after a team is chosen. */
+export const TEAM_BET_STATS: StatKey[] = ['moneyline', 'spread', 'total']
+
+const STAT_MARKETS: Record<StatKey, readonly string[]> = {
+  moneyline: ['h2h'],
+  spread: ['spreads', 'alternate_spreads'],
+  total: ['totals', 'alternate_totals'],
+  passing_yards: ['player_pass_yds', 'player_pass_yds_alternate'],
+  passing_tds: ['player_pass_tds', 'player_pass_tds_alternate'],
+  rushing_yards: ['player_rush_yds', 'player_rush_yds_alternate'],
+  rush_rec_yards: ['player_rush_reception_yds', 'player_rush_reception_yds_alternate'],
+  receiving_yards: ['player_reception_yds', 'player_reception_yds_alternate'],
+  receptions: ['player_receptions', 'player_receptions_alternate'],
+  anytime_td: ['player_anytime_td'],
+}
 
 const MARKET_STAT: Record<string, StatKey> = {
   h2h: 'moneyline',
@@ -75,6 +103,7 @@ export interface PickSeed {
   side: Side | null
   fanduelMarketId: string | null
   fanduelSelectionId: string | null
+  espnAthleteId: string | null
 }
 
 interface RawOutcome {
@@ -219,6 +248,24 @@ export function statsForSubject(offers: OddsOffer[], subjectKey: string): StatKe
   return STAT_ORDER.filter((stat) => found.has(stat))
 }
 
+export function statsForPickSubject(subject: PickSubject): StatKey[] {
+  return subject.kind === 'player' ? PLAYER_PROP_STATS : TEAM_BET_STATS
+}
+
+export function marketsForStat(stat: StatKey): string[] {
+  return [...STAT_MARKETS[stat]]
+}
+
+function offerMatchesSubject(offer: OddsOffer, subject: PickSubject): boolean {
+  if (subject.kind === 'team') {
+    if (offer.statKey === 'total') return true
+    return (offer.statKey === 'moneyline' || offer.statKey === 'spread') && offer.team === subject.team
+  }
+  if (subject.kind !== 'player' || !offer.subjectName) return false
+  if (subject.team && offer.team && subject.team !== offer.team) return false
+  return namesFuzzyMatch(offer.subjectName, subject.label)
+}
+
 export function selectionNeedsLine(stat: StatKey): boolean {
   return stat !== 'anytime_td' && stat !== 'moneyline'
 }
@@ -227,18 +274,18 @@ export function selectionNeedsSide(stat: StatKey): boolean {
   return stat !== 'anytime_td' && stat !== 'moneyline' && stat !== 'spread'
 }
 
-export function linesForSelection(offers: OddsOffer[], subjectKey: string, stat: StatKey): number[] {
+export function linesForSelection(offers: OddsOffer[], subject: PickSubject, stat: StatKey): number[] {
   const lines = new Set<number>()
   for (const offer of offers) {
-    if (subjectFor(offer).key !== subjectKey || offer.statKey !== stat || offer.line == null) continue
+    if (!offerMatchesSubject(offer, subject) || offer.statKey !== stat || offer.line == null) continue
     lines.add(offer.line)
   }
   return [...lines].sort((a, b) => a - b)
 }
 
-export function offersForSelection(offers: OddsOffer[], subjectKey: string, stat: StatKey, line: number | null): OddsOffer[] {
+export function offersForSelection(offers: OddsOffer[], subject: PickSubject, stat: StatKey, line: number | null): OddsOffer[] {
   return offers
-    .filter((offer) => subjectFor(offer).key === subjectKey && offer.statKey === stat && (line == null ? offer.line == null : offer.line === line))
+    .filter((offer) => offerMatchesSubject(offer, subject) && offer.statKey === stat && (line == null ? offer.line == null : offer.line === line))
     .sort((a, b) => (a.side ?? '').localeCompare(b.side ?? '') || a.price - b.price)
 }
 
@@ -249,8 +296,8 @@ export function formatChoiceLine(stat: StatKey, line: number, sides?: { over: bo
   return String(line)
 }
 
-export function lineSides(offers: OddsOffer[], subjectKey: string, stat: StatKey, line: number): { over: boolean; under: boolean } {
-  const choices = offersForSelection(offers, subjectKey, stat, line)
+export function lineSides(offers: OddsOffer[], subject: PickSubject, stat: StatKey, line: number): { over: boolean; under: boolean } {
+  const choices = offersForSelection(offers, subject, stat, line)
   return {
     over: choices.some((offer) => offer.side === 'over'),
     under: choices.some((offer) => offer.side === 'under'),
@@ -258,9 +305,9 @@ export function lineSides(offers: OddsOffer[], subjectKey: string, stat: StatKey
 }
 
 /** Ask over or under only when FanDuel lists both sides of that line. */
-export function lineNeedsSideChoice(offers: OddsOffer[], subjectKey: string, stat: StatKey, line: number): boolean {
+export function lineNeedsSideChoice(offers: OddsOffer[], subject: PickSubject, stat: StatKey, line: number): boolean {
   if (!selectionNeedsSide(stat)) return false
-  const sides = lineSides(offers, subjectKey, stat, line)
+  const sides = lineSides(offers, subject, stat, line)
   return sides.over && sides.under
 }
 
@@ -347,16 +394,27 @@ export function searchOffers(offers: OddsOffer[], query: string): OddsOffer[] {
   return offers.filter((offer) => tokens.every((token) => offer.searchText.includes(token))).slice(0, 40)
 }
 
-export function seedFromOffer(offer: OddsOffer): PickSeed {
+export function seedFromOffer(offer: OddsOffer, subject?: PickSubject | null): PickSeed {
+  const subjectName = subject?.kind === 'player' ? subject.label : offer.subjectName
+  const team = subject?.kind === 'player' || subject?.kind === 'team' ? (subject.team ?? offer.team) : offer.team
+  const description =
+    formatPickDescription({
+      subjectName: offer.statKey === 'total' ? offer.subjectName : subjectName,
+      team,
+      statKey: offer.statKey,
+      line: offer.line,
+      side: offer.side,
+    }) ?? offer.label
   return {
-    description: offer.label,
+    description,
     americanOdds: offer.price,
-    subjectName: offer.subjectName,
-    team: offer.team,
+    subjectName: offer.statKey === 'total' ? offer.subjectName : subjectName,
+    team: offer.statKey === 'total' ? offer.team : team,
     statKey: offer.statKey,
     line: offer.line,
     side: offer.side,
     fanduelMarketId: offer.fanduelMarketId,
     fanduelSelectionId: offer.fanduelSelectionId,
+    espnAthleteId: subject?.kind === 'player' ? subject.athleteId : null,
   }
 }

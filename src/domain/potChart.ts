@@ -1,5 +1,5 @@
 import { parseCsv } from './importSpreadsheet'
-import { parseDollarsCell, stakeCents } from './money'
+import { fanduelWagerCents, parseDollarsCell, stakeCents } from './money'
 import { payoutCentsFor } from './odds'
 import { ticketFromResults } from './rules'
 import type { Pick, PoolState, TicketStatus, Week } from './types'
@@ -105,8 +105,13 @@ function stakeBps(week: Week | undefined, state: PoolState): number {
   return state.settings.weeklyStakeBps
 }
 
-function winPayout(stake: number, replay: ReplayWeek): number | null {
-  if (replay.odds != null && replay.odds !== 0) return payoutCentsFor(stake, replay.odds)
+function payoutStake(stake: number, week: Week): number {
+  return week.ledgerMode === 'sheet' ? stake : fanduelWagerCents(stake)
+}
+
+function winPayout(stake: number, replay: ReplayWeek, week: Week): number | null {
+  const wager = payoutStake(stake, week)
+  if (replay.odds != null && replay.odds !== 0) return payoutCentsFor(wager, replay.odds)
   if (replay.impliedPayout != null && replay.actualStake != null && replay.actualStake > 0) {
     return Math.round((stake * replay.impliedPayout) / replay.actualStake)
   }
@@ -128,7 +133,7 @@ export function potAfterWeek(potCents: number, week: Week, state: PoolState, row
   if (replay.ticket === 'void') return potCents
   const stake = week.settledStakeCents ?? replay.actualStake ?? stakeCents(potCents, stakeBps(week, state))
   if (replay.ticket === 'won') {
-    const payout = week.settledPayoutCents ?? winPayout(stake, replay)
+    const payout = week.settledPayoutCents ?? winPayout(stake, replay, week)
     return payout == null ? potCents : potCents - stake + payout
   }
   return potCents - stake + replay.missFee
@@ -153,13 +158,13 @@ export function buildPotSeries(state: PoolState, csv: string): PotPoint[] {
 
     if (replay.oneLeg && replay.odds != null && replay.odds !== 0 && replay.actualStake != null) {
       const stake = diverged ? stakeCents(alt, stakeBps(week, state)) : replay.actualStake
-      alt = alt - stake + payoutCentsFor(stake, replay.odds)
+      alt = alt - stake + payoutCentsFor(payoutStake(stake, week), replay.odds)
       diverged = true
     } else if (!diverged) {
       alt = replay.oneLeg ? alt : alt + (actual - previousActual)
     } else if (replay.ticket === 'won') {
       const stake = stakeCents(alt, stakeBps(week, state))
-      const payout = winPayout(stake, replay)
+      const payout = winPayout(stake, replay, week)
       if (payout != null) alt = alt - stake + payout
     } else if (replay.ticket === 'lost') {
       const stake = stakeCents(alt, stakeBps(week, state))

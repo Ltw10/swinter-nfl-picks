@@ -8,7 +8,7 @@ const cors = {
 }
 
 const EVENT_CACHE_MS = 60 * 60 * 1000
-/** A game's FanDuel board is fetched once and reused for the week. Locking re-fetches the filed bets. */
+/** Fetched FanDuel markets are reused for the week. Locking re-fetches the filed bets. */
 const WEEK_CACHE_MS = 7 * 24 * 60 * 60 * 1000
 const CREDIT_FLOOR = 30
 
@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
   if (memberError) return json({ error: 'The pool could not be checked.' }, 500)
   if (!member) return json({ error: 'Only a pool member can look up a line.' }, 403)
 
-  let body: { action?: string; eventId?: string; legs?: unknown }
+  let body: { action?: string; eventId?: string; markets?: unknown; legs?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -61,7 +61,9 @@ Deno.serve(async (req) => {
   if (!apiKey) return json({ error: 'The odds lookup is not set up yet.' })
 
   if (body.action === 'games') return games(admin, apiKey)
-  if (body.action === 'game' && body.eventId && /^[A-Za-z0-9]{8,80}$/.test(body.eventId)) return game(admin, apiKey, body.eventId)
+  if (body.action === 'game' && body.eventId && /^[A-Za-z0-9]{8,80}$/.test(body.eventId)) {
+    return game(admin, apiKey, body.eventId, wantedMarkets(body.markets))
+  }
   if (body.action === 'refresh') {
     if (!member.is_commissioner) return json({ error: 'A commissioner has to lock picks.' }, 403)
     return refreshBets(admin, apiKey, filedLegs(body.legs))
@@ -143,6 +145,7 @@ interface FanDuelBook {
 interface CachedGame {
   game?: { id?: string; homeTeam?: string; awayTeam?: string; commenceTime?: string }
   bookmaker?: FanDuelBook | null
+  fetchedMarkets?: string[]
 }
 
 function textSid(value: string | number | null | undefined): string | null {
@@ -184,6 +187,24 @@ function bookHasMarketIds(book: FanDuelBook | null | undefined): boolean {
     }
   }
   return false
+}
+
+function wantedMarkets(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const allowed = new Set<string>(ODDS_MARKETS)
+  const markets: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !allowed.has(item) || markets.includes(item)) continue
+    markets.push(item)
+  }
+  return markets
+}
+
+function fetchedMarkets(cached: CachedGame, cacheFresh: boolean): Set<string> {
+  if (!cacheFresh) return new Set()
+  if (cached.fetchedMarkets?.length) return new Set(cached.fetchedMarkets)
+  if (bookHasMarketIds(cached.bookmaker)) return new Set(ODDS_MARKETS)
+  return new Set()
 }
 
 function filedLegs(value: unknown): { marketId: string; selectionId: string }[] {
@@ -250,23 +271,32 @@ function mergeBook(previous: FanDuelBook | null | undefined, fresh: FanDuelBook 
   return { ...previous, markets }
 }
 
-async function game(admin: ReturnType<typeof createClient>, apiKey: string, eventId: string): Promise<Response> {
+async function game(admin: ReturnType<typeof createClient>, apiKey: string, eventId: string, markets: string[]): Promise<Response> {
+  if (markets.length === 0) return json({ error: 'Choose a bet first.' }, 400)
   const cacheKey = `nfl-event:${eventId}`
   const cached = await readCache(admin, cacheKey)
   const cachedGame = (cached?.payload ?? {}) as CachedGame
-  if (fresh(cached, WEEK_CACHE_MS) && bookHasMarketIds(cachedGame.bookmaker)) {
-    return json({ ...(cached?.payload as object), cached: true, fetchedAt: cached?.fetched_at, creditsRemaining: cached?.credits_remaining })
+  const cacheFresh = fresh(cached, WEEK_CACHE_MS)
+  const already = fetchedMarkets(cachedGame, cacheFresh)
+  const missing = markets.filter((market) => !already.has(market))
+  if (missing.length === 0 && cached?.payload) {
+    return json({ ...(cached.payload as object), cached: true, fetchedAt: cached.fetched_at, creditsRemaining: cached.credits_remaining })
   }
   const left = await creditsLeft(admin)
   if (left != null && left < CREDIT_FLOOR) {
-    if (cached?.payload) {
+    if (cached?.payload && missing.length < markets.length) {
       return json({ ...(cached.payload as object), cached: true, fetchedAt: cached.fetched_at, creditsRemaining: cached.credits_remaining })
     }
     return json({ error: 'FanDuel lines are paused until the monthly odds allowance resets. Type the pick instead.' })
   }
-  const pulled = await pullFanDuel(apiKey, eventId, [...ODDS_MARKETS])
+  const pulled = await pullFanDuel(apiKey, eventId, missing)
   if (!pulled) return json({ error: 'FanDuel lines for that game could not be loaded.' })
-  const payload = { game: pulled.game, bookmaker: pulled.bookmaker }
+  const bookmaker = cacheFresh ? mergeBook(cachedGame.bookmaker, pulled.bookmaker) : pulled.bookmaker
+  const payload = {
+    game: cachedGame.game ?? pulled.game,
+    bookmaker,
+    fetchedMarkets: cacheFresh ? [...new Set([...(cachedGame.fetchedMarkets ?? [...already]), ...missing])] : missing,
+  }
   const fetchedAt = await remember(admin, cacheKey, payload, pulled.credits)
   return json({ ...payload, cached: false, fetchedAt, creditsRemaining: pulled.credits })
 }
@@ -306,7 +336,12 @@ async function refreshBets(
       continue
     }
     const bookmaker = mergeBook(saved.payload.bookmaker, pulled.bookmaker)
-    await remember(admin, `nfl-event:${eventId}`, { game: saved.payload.game ?? pulled.game, bookmaker }, pulled.credits)
+    await remember(
+      admin,
+      `nfl-event:${eventId}`,
+      { game: saved.payload.game ?? pulled.game, bookmaker, fetchedMarkets: saved.payload.fetchedMarkets },
+      pulled.credits,
+    )
     for (const market of pulled.bookmaker?.markets ?? []) {
       for (const outcome of market.outcomes ?? []) {
         const ids = outcomeIds(market, outcome)

@@ -6,7 +6,7 @@ This is the 2026 Swinter NFL pool, moved off the spreadsheet. The numbers below 
 
 Eight people buy in at **$10**. The spreadsheet's bankroll after Week 14 is **$93.43**, and that is the pot the app starts from.
 
-Each official week, one person places a single FanDuel parlay of the group's legs. The stake is **15%** of the pot, rounded to the cent. Week 15's stake on the imported pot is **$14.01**.
+Each official week, one person places a single FanDuel parlay of the group's legs. The week still costs **15%** of the pot, rounded to the cent. Week 15's cost on the imported pot is **$14.01**. FanDuel Bet Protect adds **3%** on top of the wager, so the amount placed in FanDuel is the largest stake whose wager plus that fee stays inside the 15%. On that $14.01 week the FanDuel bet is **$13.60**.
 
 A player files one leg. The price has to be **-300 or longer**: -300, -150, and +100 are allowed, and -400 is not. "Longer" is the better price for the bettor. Players can see everyone else's picks before they submit and before the commissioner locks the week.
 
@@ -16,13 +16,13 @@ At the end of the year the pot splits equally among the active players. The app 
 
 On an official week, a missed leg costs **$5**, added to the pot. No pick at settlement counts as a miss. A push or a void does not. Specials, including Monday, do not charge the miss fee.
 
-The commissioner enters the stake FanDuel actually took and the cash FanDuel returned. A loss subtracts the stake and adds the miss fees. A win subtracts the stake and adds the payout (the payout includes the stake coming back). A void does not take the stake.
+The commissioner enters the week cost FanDuel actually took, including the protect fee, and the cash FanDuel returned. A loss subtracts that cost and adds the miss fees. A win subtracts that cost and adds the payout (the payout includes the FanDuel wager coming back). A void does not take the stake.
 
 ## Monday
 
 Monday opens when the number of Sunday hits is **at or below half the active roster**, and at least one person hit. With eight people, four hits open it and five do not. Zero hits leave it closed.
 
-Only the players who hit on Sunday can file a Monday leg. A miss, a push, a void, or a skipped Sunday pick does not get in. The Monday stake is **3%** of the pot after Sunday's settlement.
+Only the players who hit on Sunday can file a Monday leg. A miss, a push, a void, or a skipped Sunday pick does not get in. The Monday week still costs **3%** of the pot after Sunday's settlement. The FanDuel wager is that cost with the 3% protect fee backed out.
 
 If a commissioner later changes a Sunday grade, Monday is rewritten to match, as long as that Monday week is not already locked or settled. A locked or settled Monday is left in place. Re-posting the Sunday settlement applies the rule again.
 
@@ -30,7 +30,7 @@ A commissioner can also open an extra slate, such as the Thursday special alread
 
 ## Who can do what
 
-Everyone in the pool can read the board, the pot, the standings, and the settings.
+Everyone in the pool can read the board, the pot, the standings, and the settings. Everyone can also open the week's FanDuel bet slip.
 
 A player can file and edit their own leg while the week is open, and only if they are eligible.
 

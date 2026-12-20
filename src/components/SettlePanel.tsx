@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchEspnWeek, suggestLeg } from '../domain/espn'
 import { fanduelParlayUrl } from '../domain/fanduel'
-import { formatUsd, stakeCents } from '../domain/money'
+import { fanduelWagerCents, formatUsd, stakeCents } from '../domain/money'
 import { decimalToAmerican, formatAmerican, parlayDecimal, parseAmerican, payoutCentsFor } from '../domain/odds'
-import { pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
+import { isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
 import { potExcludingWeek } from '../domain/reduce'
 import { type LegResult, type TicketStatus, type Week } from '../domain/types'
 import { usePool } from '../store'
@@ -17,6 +17,7 @@ function ticketLabel(status: TicketStatus | 'pending'): string {
 
 export function SettlePanel({ week }: { week: Week }) {
   const { state, dispatch, actor } = usePool()
+  const commissioner = isCommissioner(state, actor.id)
   const players = useMemo(() => {
     const active = state.players.filter((player) => player.active)
     if (week.type === 'official') return active
@@ -26,6 +27,7 @@ export function SettlePanel({ week }: { week: Week }) {
 
   const bankroll = potExcludingWeek(state, week.id)
   const suggested = week.settledStakeCents ?? stakeCents(bankroll, stakeBpsFor(week, state.settings))
+  const fanduelWager = week.ledgerMode === 'sheet' ? suggested : fanduelWagerCents(suggested)
   const derived = ticketFromResults(players.map((player) => pickFor(state, week.id, player.id)?.result ?? 'pending'))
   const ticket = week.settledTicketStatus ?? (derived === 'pending' ? null : derived)
   const [odds, setOdds] = useState(week.settledOdds != null ? formatAmerican(week.settledOdds) : '')
@@ -82,7 +84,8 @@ export function SettlePanel({ week }: { week: Week }) {
       setMessage('Save the final parlay odds before posting a win.')
       return false
     }
-    const payoutCents = nextTicket === 'won' && oddsValue != null ? payoutCentsFor(stakeCentsValue, oddsValue) : 0
+    const payoutStake = week.ledgerMode === 'sheet' ? stakeCentsValue : fanduelWagerCents(stakeCentsValue)
+    const payoutCents = nextTicket === 'won' && oddsValue != null ? payoutCentsFor(payoutStake, oddsValue) : 0
     dispatch({
       type: 'settle-week',
       actorId: actor.id,
@@ -179,7 +182,8 @@ export function SettlePanel({ week }: { week: Week }) {
       return
     }
     if (postMoney && ticketStatus === 'won') {
-      const payoutCents = payoutCentsFor(stakeCentsValue, week.settledOdds as number)
+      const payoutStake = week.ledgerMode === 'sheet' ? stakeCentsValue : fanduelWagerCents(stakeCentsValue)
+      const payoutCents = payoutCentsFor(payoutStake, week.settledOdds as number)
       const ok = window.confirm(`Post this win with a ${formatUsd(payoutCents)} payout?`)
       if (!ok) return
     }
@@ -188,28 +192,51 @@ export function SettlePanel({ week }: { week: Week }) {
     setMessage(postMoney ? 'Settlement posted.' : 'Grades saved. The pot was left as it is.')
   }
 
+  const fanduelButton = link ? (
+    <a className="btn primary" href={link} target="_blank" rel="noreferrer">
+      Open in FanDuel
+    </a>
+  ) : (
+    <button className="btn" type="button" disabled>
+      Open in FanDuel
+    </button>
+  )
+
+  if (!commissioner) {
+    return <section className="card">{fanduelButton}</section>
+  }
+
   return (
     <section className="card">
       <div className="card-section">
         <h2>Bet slip</h2>
-        <p className="tiny">
-          {week.ledgerMode === 'sheet' && week.settledStakeCents != null
-            ? `Stake from the spreadsheet is ${formatUsd(week.settledStakeCents)}.`
-            : `Suggested stake is ${formatUsd(suggested)} from ${formatUsd(bankroll)} before this week's posted money.`}
-          {estimate != null && ` Estimated parlay price ${formatAmerican(decimalToAmerican(estimate))}, before FanDuel reprices same-game legs.`}
-          {week.settledOdds != null && ` Saved parlay odds ${formatAmerican(week.settledOdds)}.`}
-        </p>
-        <div className="row">
-          {link ? (
-            <a className="btn primary" href={link} target="_blank" rel="noreferrer">
-              Open in FanDuel
-            </a>
-          ) : (
-            <button className="btn" type="button" disabled>
-              Open in FanDuel
-            </button>
+        <dl className="slip-facts">
+          <div>
+            <dt>Weekly Cost</dt>
+            <dd>{formatUsd(suggested)}</dd>
+          </div>
+          <div>
+            <dt>{week.label} Pot</dt>
+            <dd>{formatUsd(bankroll)}</dd>
+          </div>
+          {estimate != null && (
+            <div>
+              <dt>Estimated Parlay Price</dt>
+              <dd>{formatAmerican(decimalToAmerican(estimate))}</dd>
+            </div>
           )}
-        </div>
+          <div>
+            <dt>Bet Amount</dt>
+            <dd>{formatUsd(fanduelWager)}</dd>
+          </div>
+          {week.settledOdds != null && (
+            <div>
+              <dt>Saved Parlay Odds</dt>
+              <dd>{formatAmerican(week.settledOdds)}</dd>
+            </div>
+          )}
+        </dl>
+        <div className="row">{fanduelButton}</div>
         {!state.settings.fanduelState && <p className="tiny">Set the FanDuel state on the Settings tab before the bet-slip link will build. Market ids are different in each state.</p>}
         {missingIds.length > 0 && (
           <p className="tiny">

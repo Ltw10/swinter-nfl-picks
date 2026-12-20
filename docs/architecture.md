@@ -30,7 +30,7 @@ Once connected, migrations are applied with the server's migration tool, and onl
 
 `src/domain/reduce.ts` is the only place that changes the season. The screens dispatch actions. Tests in `src/domain/pool.test.ts` cover the import, the odds floor, settlement math, the Monday rule, a commissioner's correction, and the FanDuel link.
 
-Money is integer cents. A stake is `round(pot * basisPoints / 10000)`. 15% of $80.00 is $12.00. 15% of $93.43 is $14.01.
+Money is integer cents. A week budget is `round(pot * basisPoints / 10000)`. 15% of $80.00 is $12.00. 15% of $93.43 is $14.01. FanDuel Bet Protect charges 3% of the wager on top of that wager, so the amount placed in FanDuel is the largest stake whose wager plus the fee stays inside the week budget.
 
 Settlement of an app week replaces that week's generated ledger rows (stake, payout, miss fees) so posting again does not double-charge. Adjustments and the imported balance are not generated, so they stay. Sheet weeks default to saving grades only. Their money is already inside the imported pot.
 
@@ -52,14 +52,15 @@ Use the free Starter plan of The Odds API: 500 credits a month. FanDuel is inclu
 
 The way to stay inside the free plan:
 
-- Save the board in the database and read the copy.
-- Fetch a game's props the first time someone opens that game, and keep them for the week.
+- Save fetched markets in the database and read the copy.
+- Load player names from ESPN. Fetch FanDuel odds only after the player or team and the bet are chosen.
+- Keep each fetched market for the week, so the next person who wants that same bet on that game does not spend credits again.
 - Show the remaining credits, which the API returns, and stop calling when the month is thin.
-- If the month runs out, keep the last saved board and let a player type the line and the odds. A typed leg joins the bet-slip link once it has a selection id.
+- If the month runs out, keep the last saved lines and let a player type the line and the odds. A typed leg joins the bet-slip link once it has a selection id.
 
-The API key lives in a Supabase Edge Function named `odds`, as the secret `ODDS_API_KEY`. A `VITE_` variable would ship the key to every browser, so the app does not have a key field. On a week page, a player presses their name and then Make pick. They choose a game. The function lists games for free and, the first time someone opens a game, loads that game's FanDuel lines. A saved game is reused for the week. Choosing a line fills the pick name, the price, the ESPN fields, and the FanDuel selection id when the feed sends one. When the commissioner locks the week, the function fetches the current price of each filed bet and stores that price. Opening a game again does not fetch.
+The API key lives in a Supabase Edge Function named `odds`, as the secret `ODDS_API_KEY`. A `VITE_` variable would ship the key to every browser, so the app does not have a key field. On a week page, a player presses their name and then Make pick. They choose a game. The function lists games for free. The app then loads that game's ESPN rosters and keeps quarterbacks, running backs, receivers, and tight ends, including injured players. Choosing a player shows passing yards, passing touchdowns, rushing yards, rushing plus receiving yards, receiving yards, receptions, and anytime touchdown. Choosing a team shows moneyline, spread, and over/under. After that choice, the function loads only the FanDuel markets for that bet. A saved market is reused for the week. Choosing a line fills the pick name, the price, the ESPN fields, and the FanDuel selection id when the feed sends one. When the commissioner locks the week, the function fetches the current price of each filed bet and stores that price.
 
-ESPN's public scoreboard has scores and some game lines. It does not have FanDuel prop prices or bet-slip ids, so it is used for grading only. Other free FanDuel feeds were set aside: TheRundown's free key stops at the moneyline, spread, and total, and the newer FanDuel-only APIs are either too small on their free tier or do not return bet-slip ids.
+ESPN's public scoreboard has scores and some game lines. Its roster feed has the player names used to choose a pick. Neither has FanDuel prop prices or bet-slip ids, so ESPN is used for names and grading. Other free FanDuel feeds were set aside: TheRundown's free key stops at the moneyline, spread, and total, and the newer FanDuel-only APIs are either too small on their free tier or do not return bet-slip ids.
 
 ## ESPN grading
 
