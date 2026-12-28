@@ -4,14 +4,14 @@ import { MakePick } from '../components/MakePick'
 import { PickEditor } from '../components/PickEditor'
 import type { OddsGame, PickSeed } from '../domain/oddsOffers'
 import { SettlePanel } from '../components/SettlePanel'
-import { fanduelWagerCents, formatUsd, potCents, stakeCents } from '../domain/money'
+import { fanduelWagerCents, formatUsd, stakeCents } from '../domain/money'
 import { formatAmerican, payoutCentsFor } from '../domain/odds'
+import { potBeforeWeek } from '../domain/reduce'
 import { canPlayerPick, currentWeek, isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
 import { missNeedsPayment } from '../domain/standings'
 import { dateLabelForWeek, formatSlateDates, isNumberedWeek, isOpeningDay, knownOpener, knownSunday } from '../domain/weekDates'
 import { markForPick } from '../domain/marks'
-import { fetchGamesForSlate, savedActualRows } from '../domain/espn'
-import { loadLegDisplays, saveLegActuals } from '../db'
+import { loadLegDisplays } from '../db'
 import { formatResult, type Pick } from '../domain/types'
 import { Mark } from '../components/Mark'
 import { fanduelLegKey } from '../domain/fanduel'
@@ -106,8 +106,6 @@ export function WeekPage() {
       setDisplays({})
       return
     }
-    const seasonYear = Number(state.settings.seasonName) || 2026
-    const weekPicks = state.picks.filter((pick) => pick.weekId === week.id)
     let alive = true
     void (async () => {
       let saved: Record<string, string> = {}
@@ -118,27 +116,11 @@ export function WeekPage() {
       }
       if (!alive) return
       setDisplays(saved)
-      const missing = weekPicks.filter((pick) => pick.statKey && !saved[pick.id])
-      if (missing.length === 0) return
-      try {
-        const games = await fetchGamesForSlate(week, state.picks, seasonYear)
-        if (!alive) return
-        const rows = savedActualRows(weekPicks, games)
-        if (rows.length === 0) return
-        setDisplays((current) => {
-          const next = { ...current }
-          for (const row of rows) next[row.pick_id] = row.display
-          return next
-        })
-        if (commissioner) await saveLegActuals(rows.filter((row) => !saved[row.pick_id]))
-      } catch {
-        // Keep any saved values already on screen.
-      }
     })()
     return () => {
       alive = false
     }
-  }, [week, state.picks, state.settings.seasonName, commissioner])
+  }, [week, state.picks])
 
   useEffect(() => {
     if (!modal) return
@@ -166,7 +148,7 @@ export function WeekPage() {
     )
   }
 
-  const pot = potCents(state.ledger)
+  const pot = potBeforeWeek(state, week.id)
   const stake = week.settledStakeCents ?? (week.status === 'settled' ? null : stakeCents(pot, stakeBpsFor(week, state.settings)))
   const winningStake = stake == null ? null : week.ledgerMode === 'sheet' ? stake : fanduelWagerCents(stake)
   const winningTotal = week.settledOdds != null && winningStake != null ? payoutCentsFor(winningStake, week.settledOdds) : null
@@ -414,7 +396,7 @@ export function WeekPage() {
                       <PickFace pick={pick} />
                     )}
                   </td>
-                  <td className="odds">{pick ? (displays[pick.id] ?? '—') : '—'}</td>
+                  <td className="odds">{pick && pick.result !== 'pending' ? (displays[pick.id] ?? '—') : '—'}</td>
                   <td className="odds">{pick?.americanOdds != null ? formatAmerican(pick.americanOdds) : '—'}</td>
                   <td>{pick ? formatResult(pick.result) : '—'}</td>
                   <td className="paid-col">

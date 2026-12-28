@@ -35,8 +35,47 @@ interface EspnRosterPayload {
   athletes?: EspnRosterGroup[]
 }
 
-let teamIds: Promise<Map<string, string>> | null = null
+/** ESPN team ids. The team-list endpoint omits CORS, so the browser cannot read it. Roster pages can. */
+const ESPN_TEAM_IDS: Record<string, string> = {
+  ARI: '22',
+  ATL: '1',
+  BAL: '33',
+  BUF: '2',
+  CAR: '29',
+  CHI: '3',
+  CIN: '4',
+  CLE: '5',
+  DAL: '6',
+  DEN: '7',
+  DET: '8',
+  GB: '9',
+  HOU: '34',
+  IND: '11',
+  JAX: '30',
+  KC: '12',
+  LV: '13',
+  LAC: '24',
+  LAR: '14',
+  MIA: '15',
+  MIN: '16',
+  NE: '17',
+  NO: '18',
+  NYG: '19',
+  NYJ: '20',
+  PHI: '21',
+  PIT: '23',
+  SF: '25',
+  SEA: '26',
+  TB: '27',
+  TEN: '10',
+  WSH: '28',
+}
+
 const rosters = new Map<string, Promise<RosterPlayer[]>>()
+
+export function espnTeamId(abbreviation: string): string | null {
+  return ESPN_TEAM_IDS[abbreviation] ?? null
+}
 
 function groupKey(value: string | null | undefined): string {
   return (value ?? '').toLowerCase().replace(/[^a-z]+/g, '')
@@ -81,27 +120,11 @@ export function skillPlayersFromRoster(payload: unknown, team: string): RosterPl
   return players.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-async function loadTeamIds(): Promise<Map<string, string>> {
-  if (!teamIds) {
-    teamIds = fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams?limit=50')
-      .then(async (response) => {
-        if (!response.ok) throw new Error('The ESPN team list could not be loaded.')
-        return espnTeamIdsFromPayload(await response.json())
-      })
-      .catch((error) => {
-        teamIds = null
-        throw error
-      })
-  }
-  return teamIds
-}
-
 async function loadTeamRoster(abbreviation: string): Promise<RosterPlayer[]> {
   const cached = rosters.get(abbreviation)
   if (cached) return cached
   const pending = (async () => {
-    const ids = await loadTeamIds()
-    const teamId = ids.get(abbreviation)
+    const teamId = ESPN_TEAM_IDS[abbreviation]
     if (!teamId) throw new Error('That team is not on the ESPN roster list.')
     const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/${teamId}/roster?limit=200`)
     if (!response.ok) throw new Error('The ESPN roster could not be loaded.')

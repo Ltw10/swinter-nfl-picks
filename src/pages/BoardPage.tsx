@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import { PickEditor } from '../components/PickEditor'
 import { formatUsd, potCents, stakeCents } from '../domain/money'
 import { formatAmerican } from '../domain/odds'
+import { potBeforeWeek } from '../domain/reduce'
 import { canPlayerPick, currentWeek, stakeBpsFor } from '../domain/rules'
+import { formatRecord, gradedRecord } from '../domain/standings'
 import type { Pick, Player, PoolState, Week } from '../domain/types'
 import { datesForWeek, formatBoardDates, formatSlateDates, knownDatesForWeek } from '../domain/weekDates'
 import { usePool } from '../store'
@@ -71,6 +73,15 @@ function WeekTitle({ week, date }: { week: Week; date?: string }) {
   )
 }
 
+function PlayerName({ state, player }: { state: PoolState; player: Player }) {
+  return (
+    <>
+      {player.name}
+      <span className="board-record">{formatRecord(gradedRecord(state.picks, state.weeks, player.id, 'official'))}</span>
+    </>
+  )
+}
+
 export function BoardPage() {
   const { state, actor } = usePool()
   const [selected, setSelected] = useState<{ weekId: string; playerId: string } | null>(null)
@@ -82,7 +93,7 @@ export function BoardPage() {
   const current = currentWeek(weeks)
   const currentWeeks = openWeeks.length > 0 ? openWeeks : current ? [current] : []
   const open = current?.status === 'open' ? current : undefined
-  const stake = open ? stakeCents(pot, stakeBpsFor(open, state.settings)) : null
+  const stake = open ? stakeCents(potBeforeWeek(state, open.id), stakeBpsFor(open, state.settings)) : null
   const selectedWeek = selected ? weeks.find((week) => week.id === selected.weekId) : undefined
   const seasonYear = Number(state.settings.seasonName) || 2026
   const [weekDates, setWeekDates] = useState<Record<string, { board: string; full: string }>>({})
@@ -169,7 +180,9 @@ export function BoardPage() {
               <tr>
                 <th>Week</th>
                 {players.map((player) => (
-                  <th key={player.id}>{player.name}</th>
+                  <th key={player.id}>
+                    <PlayerName state={state} player={player} />
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -212,7 +225,9 @@ export function BoardPage() {
           <tbody>
             {players.map((player) => (
               <tr key={player.id}>
-                <td>{player.name}</td>
+                <td>
+                  <PlayerName state={state} player={player} />
+                </td>
                 {weeks.map((week) => (
                   <PickCell
                     key={week.id}

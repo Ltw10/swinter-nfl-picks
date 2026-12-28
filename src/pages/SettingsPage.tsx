@@ -27,6 +27,7 @@ export function SettingsPage() {
   const [potNote, setPotNote] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [specialLabel, setSpecialLabel] = useState('')
+  const [specialDate, setSpecialDate] = useState('')
   const [specialStake, setSpecialStake] = useState(String(state.settings.mondayStakeBps / 100))
   const [refreshing, setRefreshing] = useState(false)
   const [nextPassword, setNextPassword] = useState('')
@@ -200,7 +201,7 @@ export function SettingsPage() {
       {commissioner && (
         <section className="card">
           <h2>Stats</h2>
-          <p className="tiny">Refresh reloads the pool and pulls this season’s player yards and each settled or locked leg’s actual from ESPN. Week pages and the Stats page use that saved copy, and the pot chart uses the parlay odds saved on each week.</p>
+          <p className="tiny">Refresh reloads the pool and pulls this season’s player yards and each graded leg’s actual from ESPN. Week pages show an actual only after a commissioner grades that week from ESPN. The Stats page uses the saved copy, and the pot chart uses the parlay odds saved on each week.</p>
           <button
             className="btn"
             type="button"
@@ -233,7 +234,7 @@ export function SettingsPage() {
       {commissioner && (
         <section className="card">
           <h2>Extra slate</h2>
-          <p className="tiny">Use this for a Thursday slate or any bet that is not the automatic Monday. If the whole group chooses, it counts as a regular week. If only a subset picks, it is a special. It adds a board column and becomes the current week.</p>
+          <p className="tiny">Use this for a Thursday slate or any bet that is not the automatic Monday. If the whole group chooses, it counts as a regular week. If only a subset picks, it is a special. The date places the column on the board, and later weeks stake from the pot after the weeks before them.</p>
           <form
             className="row end"
             onSubmit={(event) => {
@@ -241,6 +242,10 @@ export function SettingsPage() {
               const stake = Number(specialStake)
               if (!specialLabel.trim()) {
                 setMessage('Name the extra slate.')
+                return
+              }
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(specialDate)) {
+                setMessage('Pick the date of the extra slate.')
                 return
               }
               if (!Number.isFinite(stake) || stake < 0 || stake > 100) {
@@ -254,15 +259,21 @@ export function SettingsPage() {
                 parentWeekId: null,
                 eligiblePlayerIds: null,
                 espnWeek: null,
+                slateDate: specialDate,
                 stakeBps: Math.round(stake * 100),
               })
               setSpecialLabel('')
+              setSpecialDate('')
               setMessage(`${specialLabel.trim()} is open.`)
             }}
           >
             <label className="field">
               Name
               <input value={specialLabel} onChange={(event) => setSpecialLabel(event.target.value)} placeholder="TNF special" required />
+            </label>
+            <label className="field">
+              Date
+              <input type="date" value={specialDate} onChange={(event) => setSpecialDate(event.target.value)} required />
             </label>
             <label className="field">
               Stake (% of pot)

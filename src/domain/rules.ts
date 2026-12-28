@@ -30,6 +30,26 @@ export function classifiedWeekType(
   return 'official'
 }
 
+/** Monday opens only after a normal week. An added slate such as Christmas Special does not open one. */
+export function dropAddedSlateMondays(state: PoolState): PoolState {
+  const drop = new Set(
+    state.weeks
+      .filter((week) => week.mondayRule && week.status !== 'settled' && week.status !== 'locked')
+      .filter((week) => {
+        const parent = state.weeks.find((item) => item.id === week.parentWeekId)
+        return !parent || !isStandardOfficialLabel(parent.label)
+      })
+      .map((week) => week.id),
+  )
+  if (drop.size === 0) return state
+  return {
+    ...state,
+    weeks: state.weeks.filter((week) => !drop.has(week.id)),
+    picks: state.picks.filter((pick) => !drop.has(pick.weekId)),
+    ledger: state.ledger.filter((entry) => entry.weekId == null || !drop.has(entry.weekId)),
+  }
+}
+
 export function isCommissioner(state: PoolState, playerId: string): boolean {
   return state.players.some((player) => player.id === playerId && player.isCommissioner && player.active)
 }
@@ -75,7 +95,7 @@ export function stakeBpsFor(week: Week, settings: Settings): number {
   return week.type === 'special' ? settings.mondayStakeBps : settings.weeklyStakeBps
 }
 
-/** The latest open week is current. A newly opened special sorts last, so it becomes current. */
+/** The latest open week on the board is current. */
 export function currentWeek(weeks: Week[]): Week | undefined {
   const ordered = [...weeks].sort((a, b) => a.sortOrder - b.sortOrder)
   const open = ordered.filter((week) => week.status === 'open')

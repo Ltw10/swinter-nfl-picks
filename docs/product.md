@@ -51,6 +51,8 @@ Sign-in is the access boundary. A commissioner is always acting as themselves. T
 
 ESPN can suggest a result when a leg has the player's ESPN name, or their ESPN athlete id, and a stat: receiving yards, receptions, rushing yards, rushing plus receiving yards, passing yards, passing touchdowns, or anytime touchdown. The name has to match exactly. "70+" is stored as Over 69.5, which is how that bet is priced. A player missing from the box score is suggested as a void, because FanDuel pulls a leg when someone does not play. The commissioner confirms or changes every suggestion before it affects the pot or Monday.
 
+The Actual column stays blank until a commissioner presses Grade Results from ESPN. Clearing a leg also clears its actual.
+
 Moneyline and spread legs are graded by hand.
 
 Legs imported from the spreadsheet keep their original text. When that text names one player, the app stores the ESPN name, team, athlete id, and the stat written in the pick. They still have no odds. ESPN will not grade a leg that has no stat, or a week with no ESPN week number. Their season records are shown in the standings as the sheet printed them (Allen and Jordan 12–3, through Luke 6–9). Those records look one week behind the pot, which already includes Week 14. Grading old weeks in the app fills the "Graded" column without moving the imported pot, unless the commissioner checks "Post stake, payout, and miss fees."

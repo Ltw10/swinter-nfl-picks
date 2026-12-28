@@ -237,7 +237,8 @@ button.pick-cell {
 td.is-selected { box-shadow: inset 0 0 0 2px var(--green); background: var(--green-soft); }
 .this-week a { color: inherit; text-decoration: none; }
 .this-week a:hover { text-decoration: underline; }
-.board-date {
+.board-date,
+.board-record {
   display: block;
   margin-top: 2px;
   color: var(--muted);

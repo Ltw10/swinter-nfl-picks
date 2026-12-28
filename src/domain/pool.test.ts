@@ -5,7 +5,7 @@ import { fanduelLegKey, fanduelParlayUrl } from './fanduel'
 import { importSpreadsheet } from './importSpreadsheet'
 import { formatUsd, stakeCents } from './money'
 import { isOddsAllowed, parlayDecimal, payoutCentsFor } from './odds'
-import { reduce, potExcludingWeek } from './reduce'
+import { reduce, potBeforeWeek, potExcludingWeek } from './reduce'
 import { currentWeek, mondayShouldOpen, stakeBpsFor, ticketFromResults } from './rules'
 import { gradedRecord, missFeesCents, officialMisses, payoutPerPlayerCents, playerNetCents, unpaidOfficialMisses } from './standings'
 import { DEFAULT_SETTINGS } from './importSpreadsheet'
@@ -120,6 +120,7 @@ function week(overrides: Partial<Week> = {}): Week {
     eligiblePlayerIds: null,
     mondayRule: false,
     espnWeek: 1,
+    slateDate: null,
     stakeBps: null,
     settledStakeCents: null,
     settledMissFeeCents: null,
@@ -307,26 +308,84 @@ describe('pool rules', () => {
     expect(allowed.picks.some((pick) => pick.weekId === monday?.id && pick.playerId === 'a')).toBe(true)
   })
 
-  it('opens a named full-group slate at the chosen pot percent and makes it the current week', () => {
+  it('opens a named full-group slate at the chosen pot percent and places it by date', () => {
     const open = pool()
-    open.weeks[0] = week({ status: 'open' })
+    open.weeks = [
+      week({ id: 'w15', label: 'Week 15', status: 'locked', sortOrder: 21, espnWeek: 15 }),
+      week({ id: 'w16', label: 'Week 16', status: 'open', sortOrder: 22, espnWeek: 16 }),
+      week({ id: 'w17', label: 'Week 17', status: 'scheduled', sortOrder: 23, espnWeek: 17 }),
+    ]
     const next = reduce(open, {
       type: 'open-special',
       actorId: 'a',
-      label: 'TNF special',
+      label: 'Christmas Special',
       parentWeekId: null,
       eligiblePlayerIds: null,
       espnWeek: null,
+      slateDate: '2026-12-25',
       stakeBps: 500,
     })
-    const slate = next.weeks.find((item) => item.label === 'TNF special')
+    const slate = next.weeks.find((item) => item.label === 'Christmas Special')
+    const ordered = [...next.weeks].sort((a, b) => a.sortOrder - b.sortOrder).map((item) => item.label)
     expect(slate?.type).toBe('official')
     expect(slate?.status).toBe('open')
+    expect(slate?.slateDate).toBe('2026-12-25')
+    expect(slate?.espnWeek).toBe(16)
     expect(slate?.stakeBps).toBe(500)
     expect(stakeBpsFor(slate!, next.settings)).toBe(500)
     expect(stakeCents(8000, stakeBpsFor(slate!, next.settings))).toBe(400)
-    expect(currentWeek(next.weeks)?.id).toBe(slate?.id)
-    expect(next.weeks.map((item) => item.label)).toContain('TNF special')
+    expect(ordered).toEqual(['Week 15', 'Christmas Special', 'Week 16', 'Week 17'])
+    const settled = reduce(next, {
+      type: 'settle-week',
+      actorId: 'a',
+      at: '2026-12-25T00:00:00.000Z',
+      weekId: slate!.id,
+      grades: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => grade(id, ['a', 'b', 'c', 'd'].includes(id) ? 'hit' : 'miss')),
+      stakeCents: 400,
+      payoutCents: 0,
+      ticketStatus: 'lost',
+      ticketOdds: null,
+      postMoney: true,
+    })
+    expect(settled.weeks.some((item) => item.mondayRule)).toBe(false)
+    expect(currentWeek(next.weeks)?.id).toBe('w16')
+    expect(next.weeks.map((item) => item.label)).toContain('Christmas Special')
+  })
+
+  it('stakes a later week from the pot after an earlier special', () => {
+    let state = pool()
+    state.weeks = [
+      week({ id: 'w15', label: 'Week 15', status: 'settled', sortOrder: 21, espnWeek: 15, settledStakeCents: 1200, settledTicketStatus: 'lost' }),
+      week({ id: 'w16', label: 'Week 16', status: 'open', sortOrder: 22, espnWeek: 16 }),
+    ]
+    state.ledger = [
+      { ...state.ledger[0], amountCents: 8000 },
+      {
+        id: 'gen-w16-stake',
+        weekId: 'w16',
+        type: 'stake',
+        amountCents: -1200,
+        playerId: null,
+        note: 'Week 16 stake',
+        createdAt: '2026-12-27T00:00:00.000Z',
+        createdBy: 'a',
+        generated: true,
+      },
+    ]
+    state = reduce(state, {
+      type: 'open-special',
+      actorId: 'a',
+      label: 'Christmas Special',
+      parentWeekId: null,
+      eligiblePlayerIds: null,
+      espnWeek: null,
+      slateDate: '2026-12-25',
+      stakeBps: 300,
+    })
+    const slate = state.weeks.find((item) => item.label === 'Christmas Special')!
+    expect(potBeforeWeek(state, slate.id)).toBe(8000)
+    expect(stakeCents(potBeforeWeek(state, slate.id), stakeBpsFor(slate, state.settings))).toBe(240)
+    expect(potBeforeWeek(state, 'w16')).toBe(8000)
   })
 
   it('keeps a slate special when only part of the group can pick', () => {
@@ -339,6 +398,7 @@ describe('pool rules', () => {
       parentWeekId: null,
       eligiblePlayerIds: ['a', 'b', 'c'],
       espnWeek: null,
+      slateDate: '2026-09-17',
       stakeBps: 300,
     })
     expect(next.weeks.find((item) => item.label === 'Sunday hitters')?.type).toBe('special')

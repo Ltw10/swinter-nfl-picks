@@ -63,6 +63,8 @@ export interface Week {
   /** Set when this special was created by the Monday rule, so regrading can open or close it. */
   mondayRule: boolean
   espnWeek: number | null
+  /** Calendar date of the slate, YYYY-MM-DD. Used to place an added special on the board. */
+  slateDate: string | null
   /** Stake percent for this week, in basis points. Null means the season weekly or Monday percent. */
   stakeBps: number | null
   settledStakeCents: number | null
@@ -186,6 +188,7 @@ export type Action =
       parentWeekId: string | null
       eligiblePlayerIds: string[] | null
       espnWeek: number | null
+      slateDate: string
       stakeBps: number
     }
   | { type: 'replace'; state: PoolState }

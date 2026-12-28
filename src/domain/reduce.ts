@@ -1,5 +1,6 @@
 import type { Action, GradeInput, LedgerEntry, Pick, PoolState, Week } from './types'
-import { activePlayers, canPlayerPick, classifiedWeekType, classifyWeeks, hitters, isCommissioner, mondayShouldOpen, pickBlockReason, pickFor, weekById } from './rules'
+import { activePlayers, canPlayerPick, classifiedWeekType, classifyWeeks, hitters, isCommissioner, isStandardOfficialLabel, mondayShouldOpen, pickBlockReason, pickFor, weekById } from './rules'
+import { addDays, knownSunday, placementForDate } from './weekDates'
 
 function withPick(state: PoolState, pick: Pick): PoolState {
   const picks = state.picks.filter((existing) => existing.id !== pick.id)
@@ -20,6 +21,16 @@ export function ledgerWithoutWeek(state: PoolState, weekId: string): LedgerEntry
 
 export function potExcludingWeek(state: PoolState, weekId: string): number {
   return ledgerWithoutWeek(state, weekId).reduce((sum, entry) => sum + entry.amountCents, 0)
+}
+
+/** Pot after every earlier week on the board, before this week and any later week. */
+export function potBeforeWeek(state: PoolState, weekId: string): number {
+  const week = state.weeks.find((item) => item.id === weekId)
+  if (!week) return state.ledger.reduce((sum, entry) => sum + entry.amountCents, 0)
+  const later = new Set(state.weeks.filter((item) => item.sortOrder > week.sortOrder).map((item) => item.id))
+  return state.ledger
+    .filter((entry) => !(entry.generated && entry.weekId != null && (entry.weekId === weekId || later.has(entry.weekId))))
+    .reduce((sum, entry) => sum + entry.amountCents, 0)
 }
 
 function applyGrades(
@@ -75,11 +86,20 @@ function applyGrades(
 }
 
 function syncMonday(state: PoolState, parent: Week): PoolState {
+  const childId = `monday-${parent.id}`
+  if (!isStandardOfficialLabel(parent.label)) {
+    const existing = state.weeks.find((week) => week.id === childId)
+    if (!existing || existing.status === 'settled' || existing.status === 'locked') return state
+    return {
+      ...state,
+      weeks: state.weeks.filter((week) => week.id !== childId),
+      picks: state.picks.filter((pick) => pick.weekId !== childId),
+    }
+  }
   if (parent.type !== 'official' || parent.ledgerMode !== 'app' || parent.status !== 'settled') return state
   const roster = activePlayers(state)
   const winners = hitters(state, parent.id)
   const shouldOpen = mondayShouldOpen(winners.length, roster.length, state.settings.mondayThresholdBps)
-  const childId = `monday-${parent.id}`
   const existing = state.weeks.find((week) => week.id === childId)
   const eligible = winners.map((player) => player.id)
 
@@ -105,6 +125,10 @@ function syncMonday(state: PoolState, parent: Week): PoolState {
       eligiblePlayerIds: eligible,
       mondayRule: true,
       espnWeek: parent.espnWeek,
+      slateDate: (() => {
+        const sunday = knownSunday(Number(state.settings.seasonName) || 2026, parent.espnWeek)
+        return sunday ? addDays(sunday, 1) : null
+      })(),
       stakeBps: null,
       settledStakeCents: null,
       settledMissFeeCents: null,
@@ -251,9 +275,12 @@ function applyAction(state: PoolState, action: Action): PoolState {
       const label = action.label.trim()
       if (!label) return state
       if (!Number.isFinite(action.stakeBps) || action.stakeBps < 0 || action.stakeBps > 10000) return state
-      const sort = Math.max(...state.weeks.map((week) => week.sortOrder)) + 1
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(action.slateDate)) return state
+      const seasonYear = Number(state.settings.seasonName) || 2026
+      const slot = placementForDate(state.weeks, action.slateDate, seasonYear)
+      const sort = slot.sortOrder
       const week: Week = {
-        id: `special-${slugSafe(label)}-${sort}`,
+        id: `special-${slugSafe(label)}-${action.slateDate}`,
         label,
         type: classifiedWeekType(
           { label, status: 'open', mondayRule: false, eligiblePlayerIds: action.eligiblePlayerIds },
@@ -264,10 +291,11 @@ function applyAction(state: PoolState, action: Action): PoolState {
         ledgerMode: 'app',
         sortOrder: sort,
         locksAt: null,
-        parentWeekId: action.parentWeekId,
+        parentWeekId: action.parentWeekId ?? slot.parentWeekId,
         eligiblePlayerIds: action.eligiblePlayerIds,
         mondayRule: false,
-        espnWeek: action.espnWeek,
+        espnWeek: action.espnWeek ?? slot.espnWeek,
+        slateDate: action.slateDate,
         stakeBps: Math.round(action.stakeBps),
         settledStakeCents: null,
         settledMissFeeCents: null,

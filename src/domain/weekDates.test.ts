@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { datesFromGames, firstGameDate, formatBoardDates, formatSlateDates, knownSunday, type SlateGame } from './weekDates'
+import { datesFromGames, firstGameDate, formatBoardDates, formatSlateDates, knownSunday, placementForDate, thanksgivingDate, type SlateGame } from './weekDates'
+import type { Week } from './types'
 
 const games: SlateGame[] = [
   { date: '2026-11-15', weekday: 'Sun', teams: ['BAL', 'NO'] },
@@ -34,5 +35,18 @@ describe('week dates', () => {
     const openingGames = games.filter((game) => game.date === '2026-09-09' || game.date === '2026-09-10')
     expect(firstGameDate(openingGames)).toBe('2026-09-09')
     expect(formatSlateDates(['2026-09-09'])).toBe('Wednesday, September 9, 2026')
+  })
+
+  it('places a Christmas slate between Week 15 and Week 16', () => {
+    expect(thanksgivingDate(2026)).toBe('2026-11-26')
+    const weeks = [
+      { id: 'w15', label: 'Week 15', sortOrder: 21, espnWeek: 15, slateDate: null, mondayRule: false },
+      { id: 'w16', label: 'Week 16', sortOrder: 22, espnWeek: 16, slateDate: null, mondayRule: false },
+      { id: 'w17', label: 'Week 17', sortOrder: 23, espnWeek: 17, slateDate: null, mondayRule: false },
+    ] as Week[]
+    const slot = placementForDate(weeks, '2026-12-25', 2026)
+    expect(slot.sortOrder).toBe(21.5)
+    expect(slot.espnWeek).toBe(16)
+    expect(slot.parentWeekId).toBe('w16')
   })
 })

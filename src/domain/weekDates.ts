@@ -49,8 +49,108 @@ export function knownOpener(seasonYear: number): string | null {
   return seasonYear === 2026 ? '2026-09-09' : null
 }
 
+export function addDays(ymd: string, days: number): string {
+  const date = new Date(`${ymd}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+
+function weekdayUtc(ymd: string): number {
+  return new Date(`${ymd}T12:00:00Z`).getUTCDay()
+}
+
+/** Fourth Thursday in November. */
+export function thanksgivingDate(seasonYear: number): string {
+  const novemberFirst = `${seasonYear}-11-01`
+  const weekday = weekdayUtc(novemberFirst)
+  const firstThursday = addDays(novemberFirst, (4 - weekday + 7) % 7)
+  return addDays(firstThursday, 21)
+}
+
+/** Sunday that closes the NFL week containing this date. Monday belongs to the Sunday before it. */
+export function sundayForSlateDate(date: string): string {
+  const weekday = weekdayUtc(date)
+  if (weekday === 1) return addDays(date, -1)
+  return addDays(date, (7 - weekday) % 7)
+}
+
+export function espnWeekForSlateDate(date: string, seasonYear: number): number | null {
+  if (seasonYear !== 2026) return null
+  const sunday = sundayForSlateDate(date)
+  const opener = knownOpener(seasonYear)
+  if (opener && date <= opener && sunday === SUNDAYS_2026[1]) return 1
+  for (const [week, known] of Object.entries(SUNDAYS_2026)) {
+    if (known === sunday) return Number(week)
+  }
+  return null
+}
+
+/** Date used to place a week on the board. */
+export function comparisonDate(week: Week, seasonYear: number): string | null {
+  if (week.slateDate) return week.slateDate
+  if (isNumberedWeek(week.label)) return knownSunday(seasonYear, week.espnWeek)
+  if (isOpeningDay(week.label)) return knownOpener(seasonYear)
+  if (/thank/i.test(week.label)) return thanksgivingDate(seasonYear)
+  if (week.mondayRule || isMondaySpecialLabel(week.label)) {
+    const sunday = knownSunday(seasonYear, week.espnWeek)
+    return sunday ? addDays(sunday, 1) : null
+  }
+  return null
+}
+
+export interface SlatePlacement {
+  sortOrder: number
+  parentWeekId: string | null
+  espnWeek: number | null
+}
+
+/** Put an added slate on the board by its date, between the weeks around it. */
+export function placementForDate(weeks: Week[], date: string, seasonYear: number): SlatePlacement {
+  const ordered = [...weeks].sort((a, b) => a.sortOrder - b.sortOrder)
+  const nextIndex = ordered.findIndex((week) => {
+    const other = comparisonDate(week, seasonYear)
+    return other != null && other > date
+  })
+  const before = nextIndex === -1 ? ordered.at(-1) : nextIndex === 0 ? undefined : ordered[nextIndex - 1]
+  const after = nextIndex === -1 ? undefined : ordered[nextIndex]
+  let sortOrder = 1
+  if (before && after) sortOrder = (before.sortOrder + after.sortOrder) / 2
+  else if (before) sortOrder = before.sortOrder + 1
+  else if (after) sortOrder = after.sortOrder - 1
+
+  const espnWeek = espnWeekForSlateDate(date, seasonYear)
+  const parent =
+    ordered.find((week) => week.espnWeek === espnWeek && isNumberedWeek(week.label)) ??
+    ordered.find((week) => isOpeningDay(week.label) && espnWeek === 1)
+  return { sortOrder, parentWeekId: parent?.id ?? null, espnWeek }
+}
+
+/** Re-seat added slates that have a date, so the board and the pot follow that date. */
+export function placeDatedSpecials(weeks: Week[], seasonYear: number): Week[] {
+  const moving = weeks.filter((week) => week.slateDate && week.id.startsWith('special-') && !week.mondayRule)
+  if (moving.length === 0) return weeks
+  let rest = weeks.filter((week) => !moving.includes(week))
+  const ordered = [...moving].sort(
+    (a, b) => (a.slateDate ?? '').localeCompare(b.slateDate ?? '') || a.sortOrder - b.sortOrder || a.label.localeCompare(b.label),
+  )
+  for (const week of ordered) {
+    const slot = placementForDate(rest, week.slateDate as string, seasonYear)
+    rest = [
+      ...rest,
+      {
+        ...week,
+        sortOrder: slot.sortOrder,
+        espnWeek: week.espnWeek ?? slot.espnWeek,
+        parentWeekId: week.parentWeekId ?? slot.parentWeekId,
+      },
+    ]
+  }
+  return rest
+}
+
 /** Dates that can be shown before the ESPN scoreboard answers. */
 export function knownDatesForWeek(week: Week, seasonYear: number): string[] {
+  if (week.slateDate) return [week.slateDate]
   if (isNumberedWeek(week.label)) {
     const sunday = knownSunday(seasonYear, week.espnWeek)
     return sunday ? [sunday] : []
@@ -180,6 +280,7 @@ export function formatBoardDates(dates: string[]): string | null {
 }
 
 export async function datesForWeek(week: Week, picks: Pick[], seasonYear: number): Promise<string[]> {
+  if (week.slateDate) return [week.slateDate]
   if (isNumberedWeek(week.label)) {
     const fallback = knownSunday(seasonYear, week.espnWeek)
     if (week.espnWeek == null) return fallback ? [fallback] : []

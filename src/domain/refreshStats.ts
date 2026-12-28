@@ -49,7 +49,7 @@ export async function collectRefreshedStats(
       missedWeeks.push(week.label)
       continue
     }
-    const weekPicks = picks.filter((row) => row.weekId === week.id)
+    const weekPicks = picks.filter((row) => row.weekId === week.id && row.result !== 'pending')
     const saved = new Map(savedActualRows(weekPicks, games).map((row) => [row.pick_id, row]))
     for (const pick of weekPicks) {
       const row = saved.get(pick.id)

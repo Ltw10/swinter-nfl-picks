@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { espnTeamIdsFromPayload, skillPlayersFromRoster, subjectsForGame } from './roster'
+import { espnTeamId, espnTeamIdsFromPayload, skillPlayersFromRoster, subjectsForGame } from './roster'
 import { searchSubjects } from './oddsOffers'
 
 const game = {
@@ -15,6 +15,9 @@ describe('ESPN skill roster', () => {
       sports: [{ leagues: [{ teams: [{ team: { id: '14', abbreviation: 'LAR', displayName: 'Los Angeles Rams' } }] }] }],
     })
     expect(ids.get('LAR')).toBe('14')
+    expect(espnTeamId('BUF')).toBe('2')
+    expect(espnTeamId('MIA')).toBe('15')
+    expect(espnTeamId('WSH')).toBe('28')
   })
 
   it('keeps quarterbacks, backs, receivers, and tight ends, including injured players', () => {

@@ -1,7 +1,7 @@
 import { parseCsv } from './importSpreadsheet'
 import { fanduelWagerCents, parseDollarsCell, stakeCents } from './money'
 import { payoutCentsFor } from './odds'
-import { ticketFromResults } from './rules'
+import { stakeBpsFor, ticketFromResults } from './rules'
 import type { Pick, PoolState, TicketStatus, Week } from './types'
 
 export interface PotPoint {
@@ -101,8 +101,8 @@ function replayWeek(state: PoolState, week: Week | undefined, row: SheetMoney | 
 }
 
 function stakeBps(week: Week | undefined, state: PoolState): number {
-  if (week?.type === 'special') return state.settings.mondayStakeBps
-  return state.settings.weeklyStakeBps
+  if (!week) return state.settings.weeklyStakeBps
+  return stakeBpsFor(week, state.settings)
 }
 
 function payoutStake(stake: number, week: Week): number {
@@ -150,8 +150,10 @@ export function buildPotSeries(state: PoolState, csv: string): PotPoint[] {
   let actual = start
   let alt = start
   let diverged = false
+  let sheetIntact = true
   for (const week of settled) {
-    const row = columns[week.sortOrder]
+    if (week.ledgerMode !== 'sheet') sheetIntact = false
+    const row = sheetIntact && Number.isInteger(week.sortOrder) ? columns[week.sortOrder] : undefined
     const replay = replayWeek(state, week, row)
     const previousActual = actual
     actual = potAfterWeek(actual, week, state, row)

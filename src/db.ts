@@ -1,7 +1,8 @@
 import { espnWeekFromLabel, withSheetStakes } from './domain/importSpreadsheet'
 import sheetCsv from '../Swinter Picks Pool 2026 - Sheet1.csv?raw'
 import { withKnownAthlete } from './domain/knownAthletes'
-import { classifyWeeks } from './domain/rules'
+import { classifyWeeks, dropAddedSlateMondays } from './domain/rules'
+import { placeDatedSpecials } from './domain/weekDates'
 import type { SeasonProduction } from './domain/playerStats'
 import type { LedgerEntry, Pick, Player, PoolState, PotSnapshot, Week } from './domain/types'
 import { supabase } from './supabase'
@@ -42,6 +43,7 @@ type WeekRow = {
   eligible_player_ids: string[] | null
   monday_rule: boolean
   espn_week: number | null
+  slate_date: string | null
   stake_bps: number | null
   settled_stake_cents: number | null
   settled_miss_fee_cents: number | null
@@ -107,6 +109,7 @@ function weekFromRow(row: WeekRow): Week {
     eligiblePlayerIds: row.eligible_player_ids,
     mondayRule: row.monday_rule,
     espnWeek: row.espn_week ?? espnWeekFromLabel(row.label),
+    slateDate: row.slate_date ? row.slate_date.slice(0, 10) : null,
     stakeBps: row.stake_bps,
     settledStakeCents: row.settled_stake_cents,
     settledMissFeeCents: row.settled_miss_fee_cents,
@@ -159,7 +162,7 @@ export async function loadPool(): Promise<PoolState> {
   }
   const season = seasons.data as SeasonRow | null
   if (!season) throw new Error('The pool is not in the database yet.')
-  return withSheetStakes(classifyWeeks({
+  return withSheetStakes(dropAddedSlateMondays(classifyWeeks({
     settings: {
       seasonName: season.name,
       buyInCents: season.buy_in_cents,
@@ -181,7 +184,10 @@ export async function loadPool(): Promise<PoolState> {
         sheetSpecials: row.sheet_specials,
       }),
     ),
-    weeks: ((weeks.data ?? []) as WeekRow[]).map(weekFromRow),
+    weeks: placeDatedSpecials(
+      ((weeks.data ?? []) as WeekRow[]).map(weekFromRow),
+      Number(season.name) || 2026,
+    ),
     picks: ((picks.data ?? []) as PickRow[]).map(pickFromRow),
     ledger: ((ledger.data ?? []) as LedgerRow[]).map(
       (row): LedgerEntry => ({
@@ -201,7 +207,7 @@ export async function loadPool(): Promise<PoolState> {
       potCents: row.pot_cents,
       kind: row.kind,
     })),
-  }), sheetCsv)
+  })), sheetCsv)
 }
 
 export async function savePool(state: PoolState): Promise<void> {
@@ -269,6 +275,17 @@ export async function saveLegActuals(
 ): Promise<void> {
   if (actualRows.length === 0) return
   const { error } = await supabase.rpc('save_leg_actuals', { actual_rows: actualRows })
+  if (error) throw new Error(error.message)
+}
+
+export async function deleteLegActuals(pickIds: string[]): Promise<void> {
+  if (pickIds.length === 0) return
+  const { error } = await supabase.rpc('delete_leg_actuals', { pick_ids: pickIds })
+  if (error) throw new Error(error.message)
+}
+
+export async function deleteOrphanLegActuals(): Promise<void> {
+  const { error } = await supabase.rpc('delete_orphan_leg_actuals')
   if (error) throw new Error(error.message)
 }
 

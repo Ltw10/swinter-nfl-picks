@@ -105,4 +105,47 @@ describe('pot chart', () => {
     const week15 = buildPotSeries(settled, csv).find((point) => point.label === 'Week 15')
     expect(week15).toMatchObject({ potCents: 9343 - 1401 + 500, oneLeg: true })
   })
+
+  it('runs a dated special through the pot before the weeks after it', () => {
+    const week15 = state.weeks.find((week) => week.label === 'Week 15')!
+    const week16 = state.weeks.find((week) => week.label === 'Week 16')!
+    const settled: PoolState = {
+      ...state,
+      snapshots: [],
+      weeks: [
+        ...state.weeks.map((week) => {
+          if (week.id === week15.id) {
+            return { ...week, ledgerMode: 'app' as const, status: 'settled' as const, settledTicketStatus: 'lost' as const, settledStakeCents: 1401 }
+          }
+          if (week.id === week16.id) {
+            return { ...week, ledgerMode: 'app' as const, status: 'settled' as const, settledTicketStatus: 'lost' as const, settledStakeCents: 1200 }
+          }
+          return week
+        }),
+        {
+          ...week16,
+          id: 'special-christmas-2026-12-25',
+          label: 'Christmas Special',
+          type: 'special',
+          status: 'settled',
+          ledgerMode: 'app',
+          sortOrder: 21.5,
+          slateDate: '2026-12-25',
+          stakeBps: 300,
+          settledTicketStatus: 'lost',
+          settledStakeCents: 240,
+          parentWeekId: week16.id,
+          espnWeek: 16,
+        },
+      ],
+      ledger: [{ ...state.ledger[0], amountCents: 9343 - 1401 - 240 - 1200 }],
+    }
+    const series = buildPotSeries(settled, csv)
+    const labels = series.map((point) => point.label)
+    expect(labels.indexOf('Christmas Special')).toBeGreaterThan(labels.indexOf('Week 15'))
+    expect(labels.indexOf('Week 16')).toBeGreaterThan(labels.indexOf('Christmas Special'))
+    expect(series.find((point) => point.label === 'Week 15')?.potCents).toBe(9343 - 1401)
+    expect(series.find((point) => point.label === 'Christmas Special')?.potCents).toBe(9343 - 1401 - 240)
+    expect(series.find((point) => point.label === 'Week 16')?.potCents).toBe(9343 - 1401 - 240 - 1200)
+  })
 })

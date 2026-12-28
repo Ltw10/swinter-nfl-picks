@@ -221,6 +221,7 @@ export function importSpreadsheet(csv: string): PoolState {
       eligiblePlayerIds: null,
       mondayRule: false,
       espnWeek: monday || added ? lastOfficial?.espnWeek ?? espnWeekFromLabel(label) : espnWeekFromLabel(label),
+      slateDate: null,
       stakeBps: null,
       settledStakeCents: null,
       settledMissFeeCents: null,

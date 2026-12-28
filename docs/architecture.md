@@ -75,6 +75,8 @@ A name matches the box score only when it is the same name. A stored ESPN athlet
 
 The commissioner can change every suggestion. ESPN revises stats, and "active but never took a snap" is the case a box score can get wrong. Nothing hits the pot until they post.
 
+The week page leaves Actual blank until a commissioner presses Grade Results from ESPN. That button saves each finished leg’s box-score number, then writes the grades. Clearing a leg, or saving a different bet on the same pick, deletes that saved actual.
+
 Official weeks labeled "Week N" carry ESPN week N. Monday specials use the parent week's number, because that scoreboard includes the Monday game. Opening Day and Thanksgiving do not guess a week number.
 
 ## What is left

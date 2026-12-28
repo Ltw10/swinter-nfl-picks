@@ -2,11 +2,11 @@ import { createContext, useContext, useEffect, useReducer, useRef, useState, typ
 import type { Session } from '@supabase/supabase-js'
 import { AuthScreen } from './AuthScreen'
 import { clearPasswordRequirement, passwordRequiredFor } from './authPassword'
-import { claimSession, deleteOwnPick, loadPool, saveOwnPick, savePool } from './db'
+import { claimSession, deleteLegActuals, deleteOrphanLegActuals, deleteOwnPick, loadPool, saveOwnPick, savePool } from './db'
 import { SetPasswordScreen } from './SetPasswordScreen'
 import { DEFAULT_SETTINGS } from './domain/importSpreadsheet'
 import { reduce } from './domain/reduce'
-import type { Action, Player, PoolState } from './domain/types'
+import type { Action, Pick, Player, PoolState } from './domain/types'
 import { supabase } from './supabase'
 
 const EMPTY: PoolState = {
@@ -30,6 +30,19 @@ interface StoreValue {
 }
 
 const StoreContext = createContext<StoreValue | null>(null)
+
+function sameLeg(before: Pick | undefined, after: Pick | undefined): boolean {
+  if (!before || !after) return false
+  return (
+    before.description === after.description &&
+    before.statKey === after.statKey &&
+    before.subjectName === after.subjectName &&
+    before.team === after.team &&
+    before.espnAthleteId === after.espnAthleteId &&
+    before.line === after.line &&
+    before.side === after.side
+  )
+}
 
 function messageOf(err: unknown): string {
   if (err instanceof Error && err.message) return err.message
@@ -119,18 +132,27 @@ export function PoolProvider({ children }: { children: ReactNode }) {
         if (!me) throw new Error('Sign in again before saving.')
         if (me.isCommissioner) {
           await savePool(next)
+          if (action.type === 'save-pick') {
+            const before = prev.picks.find((item) => item.weekId === action.pick.weekId && item.playerId === action.pick.playerId)
+            const after = next.picks.find((item) => item.weekId === action.pick.weekId && item.playerId === action.pick.playerId)
+            if (before && after && !sameLeg(before, after)) await deleteLegActuals([after.id])
+          }
+          if (action.type === 'clear-pick') await deleteOrphanLegActuals()
           return
         }
         if (action.type === 'clear-pick') {
           const pick = prev.picks.find((item) => item.weekId === action.weekId && item.playerId === action.playerId)
           if (!pick) throw new Error('The pick was not cleared.')
           await deleteOwnPick(pick.id)
+          await deleteLegActuals([pick.id])
           return
         }
         if (action.type !== 'save-pick') throw new Error('A commissioner has to do that.')
         const pick = next.picks.find((item) => item.weekId === action.pick.weekId && item.playerId === action.pick.playerId)
         if (!pick) throw new Error('The pick was not saved.')
         await saveOwnPick(pick)
+        const before = prev.picks.find((item) => item.id === pick.id)
+        if (before && !sameLeg(before, pick)) await deleteLegActuals([pick.id])
       } catch (err) {
         try {
           const fresh = await loadPool()

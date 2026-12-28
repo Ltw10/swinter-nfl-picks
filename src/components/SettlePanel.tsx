@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fetchEspnWeek, suggestLeg } from '../domain/espn'
+import { fetchEspnWeek, savedActualRows, suggestLeg } from '../domain/espn'
 import { fanduelParlayUrl } from '../domain/fanduel'
 import { fanduelWagerCents, formatUsd, stakeCents } from '../domain/money'
 import { decimalToAmerican, formatAmerican, parlayDecimal, parseAmerican, payoutCentsFor } from '../domain/odds'
 import { isCommissioner, pickFor, stakeBpsFor, ticketFromResults } from '../domain/rules'
-import { potExcludingWeek } from '../domain/reduce'
+import { potBeforeWeek } from '../domain/reduce'
 import { type LegResult, type TicketStatus, type Week } from '../domain/types'
+import { saveLegActuals } from '../db'
 import { usePool } from '../store'
 
 function ticketLabel(status: TicketStatus | 'pending'): string {
@@ -25,7 +26,7 @@ export function SettlePanel({ week }: { week: Week }) {
     return active.filter((player) => ids.has(player.id))
   }, [state.players, state.picks, week])
 
-  const bankroll = potExcludingWeek(state, week.id)
+  const bankroll = potBeforeWeek(state, week.id)
   const suggested = week.settledStakeCents ?? stakeCents(bankroll, stakeBpsFor(week, state.settings))
   const fanduelWager = week.ledgerMode === 'sheet' ? suggested : fanduelWagerCents(suggested)
   const derived = ticketFromResults(players.map((player) => pickFor(state, week.id, player.id)?.result ?? 'pending'))
@@ -126,6 +127,8 @@ export function SettlePanel({ week }: { week: Week }) {
         setMessage('ESPN has no final games for that week yet.')
         return
       }
+      const weekPicks = state.picks.filter((pick) => pick.weekId === week.id)
+      await saveLegActuals(savedActualRows(weekPicks, games))
       const grades = players.map((player) => {
         const pick = pickFor(state, week.id, player.id)
         const current = { playerId: player.id, result: pick?.result ?? 'pending', note: pick?.resultNote ?? null }
